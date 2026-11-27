@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no"
+    />
+    <meta name="theme-color" content="#17232a" />
+    <meta
+      name="description"
+      content="红衣守卫，一款支持手机触屏和桌面鼠标的中文三维闯关小游戏。"
+    />
+    <link rel="icon" href="data:," />
+    <title>红衣守卫 · 网页试玩</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <main id="stage">
+      <canvas id="world" aria-label="三维游戏场景"></canvas>
+      <div id="home">
+        <div class="shade"></div>
+        <header class="home-head">
+          <span class="brand"><i data-icon="emblem"></i> 值班大厅</span>
+          <div class="head-tools">
+            <span class="wallet"
+              ><i data-icon="coin"></i><b id="coins">0</b></span
+            ><button class="round-button" id="settings" aria-label="设置">
+              <i data-icon="settings"></i>
+            </button>
+          </div>
+        </header>
+        <section class="intro">
+          <div class="chapter">
+            <span class="pulse"></span><span id="home-chapter"></span>
+          </div>
+          <h1>红衣<br />守卫<span class="dot">.</span></h1>
+          <div class="current">
+            <strong id="current-name"></strong><span id="current-place"></span>
+          </div>
+          <button id="start" class="main-action">
+            开始执勤 <i data-icon="arrow"></i>
+          </button>
+        </section>
+        <nav class="dock" aria-label="大厅菜单">
+          <button data-page="levels"><i data-icon="grid"></i>关卡</button>
+          <button data-page="gear"><i data-icon="case"></i>装备</button>
+          <button data-page="missions">
+            <i data-icon="list"></i>任务<span id="claim-dot" hidden></span>
+          </button>
+        </nav>
+      </div>
+      <section id="game" hidden>
+        <canvas
+          id="feedback"
+          aria-label="按住开镜、拖动瞄准、松手开火的操作区"
+        ></canvas>
+        <div class="hud">
+          <div class="hud-left">
+            <b id="round-label"></b><span id="ammo"></span>
+          </div>
+          <div class="hud-right">
+            <span id="timer"></span
+            ><button id="pause" class="round-button" aria-label="暂停">
+              <i data-icon="pause"></i>
+            </button>
+          </div>
+        </div>
+        <div id="callout" aria-live="polite"></div>
+        <div id="guide"><b id="goal"></b><span id="instruction"></span></div>
+      </section>
+      <div id="overlay" hidden>
+        <section
+          id="sheet"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="sheet-title"
+          tabindex="-1"
+        >
+          <header class="sheet-head">
+            <h2 id="sheet-title"></h2>
+            <button id="close" class="sheet-close" aria-label="关闭">
+              <i data-icon="close"></i>
+            </button>
+          </header>
+          <div id="sheet-body"></div>
+        </section>
+      </div>
+      <div id="boot">正在准备场景…</div>
+      <noscript>请启用浏览器的脚本功能以开始游戏。</noscript>
+    </main>
+    <script defer src="./play/game.js"></script>
+  </body>
+</html>
