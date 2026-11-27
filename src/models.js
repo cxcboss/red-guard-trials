@@ -192,7 +192,7 @@ export function floorShadow(p, x, y, z, w, d, night = false) {
   m.rotation.x = -Math.PI / 2;
   return m;
 }
-export const suits = ["#eb0959", "#513e85", "#2d7082"];
+export const suits = ["#f50768", "#513e85", "#2d7082"];
 function maskMaterial() {
   if (mats.has("meshmask")) return mats.get("meshmask");
   const cv = document.createElement("canvas");
@@ -220,9 +220,9 @@ function prop(p, aiming) {
   const g = group(p, 0.014, 1.04, 0.235);
   g.rotation.set(0.11, -0.45, -0.51);
   if (aiming) {
-    g.position.set(-0.178, 1.395, 0.448);
+    g.position.set(-0.146, 1.2, 0.306);
     g.scale.x = 0.82;
-    g.rotation.set(0.12, -1.64, 0.02);
+    g.rotation.set(0.93, -1.64, 0.02);
   }
   const dark = "#222c36",
     steel = "#414b55",
@@ -248,8 +248,17 @@ function garment(
   p,
   rows,
   color,
-  { segments = 24, folds = 0, stripe = false, power = 1 } = {},
+  { segments = 24, folds = 0, stripe = false, power = 1, creases = [] } = {},
 ) {
+  if (creases.length) {
+    // A finer vertical profile resolves the fabric bunching above the belt.
+    rows = rows.flatMap((row, j) => {
+      if (j === rows.length - 1) return [row];
+      return [0, 0.25, 0.5, 0.75].map((t) =>
+        row.map((v, k) => T.MathUtils.lerp(v, rows[j + 1][k], t)),
+      );
+    });
+  }
   const pos = [],
     uv = [],
     indices = [],
@@ -280,6 +289,18 @@ function garment(
       pt.set(x, y, z)
         .addScaledVector(right, rx * flare(sn) * tuck)
         .addScaledVector(front, rz * flare(cs) * tuck);
+      let depth = 0;
+      if (cs < 0) {
+        for (const [height, slope, length, amplitude] of creases) {
+          const across = (pt.y - height - slope * pt.x) / 0.026;
+          depth +=
+            amplitude *
+            Math.exp(-across * across - (pt.x / length) ** 2) *
+            cs *
+            cs;
+        }
+        pt.z += depth;
+      }
       pos.push(pt.x, pt.y, pt.z);
       uv.push(i / segments, j / (rows.length - 1));
       const stripeHere =
@@ -287,7 +308,7 @@ function garment(
         (i === Math.round(segments / 4) ||
           i === Math.round((3 * segments) / 4));
       const paint = stripeHere ? TRACK_STRIPE : base;
-      const shade = 1 + (folds * 2.4 * (tuck - 1)) / Math.max(0.02, folds);
+      const shade = 1 + 2.4 * (tuck - 1) - depth * 4;
       colors.push(paint.r * shade, paint.g * shade, paint.b * shade);
       if (j < rows.length - 1) {
         const a0 = j * segments + i,
@@ -485,7 +506,16 @@ export function guard(parent, skin = 0, mark = 0, aiming = false) {
       [1.612, 0.079, 0.068, 0, -0.027],
     ],
     coat,
-    { folds: 0.036, power: 0.91 },
+    {
+      folds: 0.015,
+      power: 0.91,
+      segments: 36,
+      creases: [
+        [1.204, -0.17, 0.18, 0.022],
+        [1.31, 0.31, 0.18, 0.019],
+        [1.425, -0.24, 0.21, 0.014],
+      ],
+    },
   );
   profile(
     g,
@@ -542,29 +572,6 @@ export function guard(parent, skin = 0, mark = 0, aiming = false) {
         [s * 0.218, 1.475, 0.032],
       ],
       0.005,
-      trim,
-    );
-  }
-  for (const s of [-1, 1]) {
-    cutLine(
-      g,
-      [
-        [s * 0.178, 1.47, -0.111],
-        [s * 0.127, 1.489, -0.145],
-        [s * 0.055, 1.5, -0.157],
-        [0, 1.501, -0.161],
-      ],
-      0.0035,
-      trim,
-    );
-    cutLine(
-      g,
-      [
-        [s * 0.145, 1.122, -0.081],
-        [s * 0.1, 1.139, -0.111],
-        [s * 0.051, 1.138, -0.139],
-      ],
-      0.0028,
       trim,
     );
   }
@@ -646,19 +653,6 @@ export function guard(parent, skin = 0, mark = 0, aiming = false) {
       0.005,
       glow("#eee9df"),
     );
-  cutLine(
-    g,
-    [
-      [0, 1.986, -0.018],
-      [0, 1.95, -0.143],
-      [0, 1.86, -0.179],
-      [0, 1.77, -0.184],
-      [0, 1.685, -0.167],
-      [0, 1.61, -0.156],
-    ],
-    0.0028,
-    trim,
-  );
   const gear = prop(g, aiming);
   const handAt = (x, y, z) =>
     new T.Vector3(x, y, z)

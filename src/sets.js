@@ -299,7 +299,7 @@ function distantGrove(p) {
     });
   }
   const ribbon = new T.Mesh(new T.PlaneGeometry(49, 2.7), foliage);
-  ribbon.position.set(0, 3.59, -30);
+  ribbon.position.set(0, 3.34, -30);
   ribbon.userData.baked = true;
   p.add(ribbon);
 }
@@ -349,8 +349,10 @@ export function field(p, kind) {
   } else {
     box(a, -4.2, 0.016, -9.5, 0.13, 0.02, 40, "#29d640").rotation.y = 0.29;
   }
-  box(a, 2, 1.64, 9, 14, 3.28, 6, "#9b9d95");
-  box(a, 2, 3.29, 9, 14.1, 0.07, 6.08, platformSurface());
+  const deck = group(a, 2, 0, 9.8);
+  deck.rotation.y = 0.52;
+  box(deck, 0, 1.64, 0, 14, 3.28, 6, "#9b9d95");
+  box(deck, 0, 3.29, 0, 14.1, 0.07, 6.08, platformSurface());
   if (sugar) tree(a, -8, -18, 1.4);
   if (sugar) {
     for (let i = 0; i < 5; i++) {
