@@ -120,7 +120,7 @@ export class Round {
     this.speak(win ? "任务完成" : reason, 0.64);
     this.sound.play(win ? "win" : "lose");
   }
-  press(x, y) {
+  press(x, y, inputTime) {
     if (this.ended || this.ending || this.holding) return;
     this.waitingStart = false;
     const kind = this.level.type;
@@ -142,26 +142,19 @@ export class Round {
     }
     if (this.reloading > 0 || this.cool > 0) return;
     this.holding = true;
-    this.holdAge = 0;
+    this.holdStart = inputTime;
+    this.autoHoldAge = 0;
     this.sound.play("scope");
     this.world.beginAim(x, y);
-    this.stick = y >= this.world.h * 0.73 ? { x, y, dx: 0, dy: 0 } : null;
   }
-  drag(x, y, dx, dy) {
+  drag(x, y) {
     if (!this.holding || this.ending) return;
     if (this.level.type === "trace") {
       this.carve(x, y);
       return;
     }
     if (this.level.type !== "run") {
-      if (this.stick) {
-        const r = clamp(this.world.w * 0.11, 38, 67),
-          sx = x - this.stick.x,
-          sy = y - this.stick.y,
-          scale = 1 / Math.max(r, Math.hypot(sx, sy));
-        this.stick.dx = sx * scale;
-        this.stick.dy = sy * scale;
-      } else this.world.pan(dx, dy, this.data.settings.sensitivity);
+      this.world.dragAim(x, y, this.data.settings.sensitivity);
     }
   }
   carve(x, y) {
@@ -199,24 +192,27 @@ export class Round {
   }
   cancel() {
     this.holding = false;
-    this.stick = null;
     this.tracing = false;
     this.pathPos = null;
     this.autoAge = 0;
   }
-  release() {
+  release(inputTime) {
     if (!this.holding || this.ending) return;
     if (["run", "trace"].includes(this.level.type)) {
       this.cancel();
       return;
     }
-    this.fire();
+    const heldSeconds =
+      this.holdStart === undefined
+        ? this.autoHoldAge
+        : (inputTime - this.holdStart) / 1000;
+    if (heldSeconds > 0.2) this.fire();
     this.cancel();
   }
   fire() {
     const w = this.world,
       l = this.level;
-    if (w.aim < 0.5) w.pose(0.26, true);
+
     const cross = w.cross();
     this.shots++;
     this.ammo--;
@@ -401,14 +397,7 @@ export class Round {
           this.end(false, k === "bridge" ? "选手已逃过判定" : "执勤时间已到");
       }
     }
-    if (this.stick && this.holding && !this.data.settings.auto) {
-      const { dx, dy } = this.stick;
-      this.world.pan(
-        dx * dt * this.world.h * 0.72,
-        dy * dt * this.world.h * 0.72,
-        this.data.settings.sensitivity,
-      );
-    }
+    if (this.holding && this.data.settings.auto) this.autoHoldAge += dt;
     this.world.update(dt, this);
     this.draw();
     this.ui();
@@ -585,7 +574,7 @@ export class Round {
       }
     if (w.aim > 0.025) {
       const { x, y } = w.cross(),
-        r = Math.min(w.w * 0.435, w.h * 0.33),
+        r = Math.min(w.w * 0.413, w.h * 0.33),
         a = w.aim;
       c.save();
       c.globalAlpha = a;
@@ -601,20 +590,21 @@ export class Round {
         c.lineWidth = width;
         c.stroke();
       };
-      ring(r, "#171b20", Math.max(4, r * 0.053));
-      ring(r * 0.973, "#777c75", 1);
-      c.strokeStyle = this.data.sight ? "#b82e42" : "#161a1d";
-      c.lineWidth = 1.35;
+      const ink = this.data.sight ? "#b82e42" : "#110f10";
+      ring(r, ink, r * 0.078);
+      c.strokeStyle = ink;
+      c.lineWidth = Math.max(1.3, r * 0.016);
       c.beginPath();
       for (let i = 0; i < 4; i++) {
-        const dx = Math.cos((Math.PI * i) / 2),
-          dy = Math.sin((Math.PI * i) / 2);
-        c.moveTo(x + dx * 4, y + dy * 4);
-        c.lineTo(x + dx * (r + 8), y + dy * (r + 8));
-        for (let j = 1; j <= 4; j++) {
-          const d = r * (0.19 + j * 0.136);
-          c.moveTo(x + dx * d - dy * 3, y + dy * d + dx * 3);
-          c.lineTo(x + dx * d + dy * 3, y + dy * d - dx * 3);
+        const a = (i * Math.PI) / 2,
+          dx = Math.cos(a),
+          dy = Math.sin(a);
+        for (const [from, to] of [
+          [0.066, 0.19],
+          [0.29, 1.18],
+        ]) {
+          c.moveTo(x + dx * r * from, y + dy * r * from);
+          c.lineTo(x + dx * r * to, y + dy * r * to);
         }
       }
       c.stroke();
@@ -624,37 +614,18 @@ export class Round {
           c.arc(
             x,
             y,
-            r * 0.385,
-            (i * Math.PI) / 2 + 0.14,
-            ((i + 1) * Math.PI) / 2 - 0.14,
+            r * 0.43,
+            (i * Math.PI) / 2 + 0.16,
+            ((i + 1) * Math.PI) / 2 - 0.16,
           );
-          c.lineWidth = 2.1;
+          c.lineWidth = r * 0.031;
           c.stroke();
         }
       c.beginPath();
-      c.arc(x, y, 2, 0, Math.PI * 2);
-      c.fillStyle = "#d54850";
+      c.arc(x, y, Math.max(2, r * 0.027), 0, Math.PI * 2);
+      c.fillStyle = ink;
       c.fill();
       c.restore();
-    }
-    if (this.stick && this.holding && !this.data.settings.auto) {
-      const s = this.stick,
-        r = clamp(w.w * 0.11, 38, 67);
-      c.lineWidth = 1.5;
-      c.strokeStyle = "#ffffff99";
-      c.beginPath();
-      c.arc(s.x, s.y, r, 0, Math.PI * 2);
-      c.stroke();
-      c.fillStyle = "#ffffff55";
-      c.beginPath();
-      c.arc(
-        s.x + s.dx * r * 0.7,
-        s.y + s.dy * r * 0.7,
-        r * 0.26,
-        0,
-        Math.PI * 2,
-      );
-      c.fill();
     }
     if (this.flash > 0) {
       c.fillStyle = "rgba(255,228,163," + this.flash * 0.9 + ")";

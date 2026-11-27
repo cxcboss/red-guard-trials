@@ -54,7 +54,6 @@ export class World {
     this.kick = 0;
     this.time = 0;
     this.resize();
-    this.tmp = new T.Vector3();
   }
   resize() {
     this.w = this.canvas.clientWidth || innerWidth;
@@ -66,11 +65,7 @@ export class World {
   clear() {
     disposeBaked(this.env);
     this.env.clear();
-    if (this.shoulder) {
-      disposeBaked(this.shoulder);
-      this.cam.remove(this.shoulder);
-      this.shoulder = null;
-    }
+    this.shoulder = null;
     this.people = [];
     this.tiles = [];
     this.fx = [];
@@ -126,11 +121,12 @@ export class World {
     this.heroShadow.position.x = x;
   }
   person(i, x, z) {
-    const p = runner(this.env, i);
+    const number = 100 + ((i * 67 + this.level.id * 31 + 13) % 356);
+    const p = runner(this.env, i, number);
     p.g.position.set(x, 0, z);
     p.baseX = x;
     p.baseZ = z;
-    p.id = 100 + ((i * 67 + this.level.id * 31 + 13) % 356);
+    p.id = number;
     p.phase = i * 1.89;
     p.rims = [];
     p.dead = false;
@@ -165,7 +161,7 @@ export class World {
     );
     if (night) this.scene.fog.density = 0.016;
     if (night) this.tiles = theatre(this.env, kind === "rope");
-    else this.doll = field(this.env, ["sugar", "trace"].includes(kind));
+    else this.doll = field(this.env, kind);
     this.eye = new T.Vector3(
       night ? 3.9 : 3.1,
       night ? 4.45 : 5.05,
@@ -254,12 +250,25 @@ export class World {
       }
     }
     if (!["run", "trace"].includes(kind)) {
-      this.shoulder = guard(this.cam, skin, skin, true);
-      this.shoulder.scale.setScalar(0.49);
+      this.shoulder = guard(this.env, skin, skin, true);
     }
     this.angles(this.center);
-    this.restYaw = this.yaw;
-    this.restPitch = this.pitch;
+    this.actorRotation = new T.Quaternion().setFromEuler(
+      euler.set(this.pitch, -this.yaw, 0, "YXZ"),
+    );
+    this.viewRotation = this.actorRotation.clone();
+    this.goalRotation = this.actorRotation.clone();
+    this.sightRotation = this.actorRotation.clone();
+    this.inverseView = new T.Quaternion();
+    this.scopedFov =
+      { tutorial: 20, bridge: 20, light: 16, hard: 16, sugar: 24 }[kind] ?? 28;
+    const right = new T.Vector3(Math.cos(this.yaw), 0, Math.sin(this.yaw));
+    this.overShoulder = new T.Vector3();
+    if (this.shoulder) {
+      this.shoulder.position.copy(this.eye).addScaledVector(right, -0.12);
+      this.shoulder.position.y -= 1.64;
+      this.shoulder.rotation.y = Math.PI - this.yaw - 0.48;
+    }
     this.pose(0, false);
     this.render();
   }
@@ -268,9 +277,7 @@ export class World {
     this.yaw = Math.atan2(d.x, -d.z);
     this.pitch = Math.asin(d.y);
   }
-  orient(yaw, pitch) {
-    this.cam.quaternion.setFromEuler(euler.set(pitch, -yaw, 0, "YXZ"));
-  }
+
   target(p, on) {
     p.target = on;
     if (p.cookieBit) {
@@ -283,29 +290,25 @@ export class World {
     if (p === this.knot) return this.knot.position.clone();
     return p.g.localToWorld(new T.Vector3(0, height, 0));
   }
-  pan(dx, dy, sens) {
-    const gain = ((this.w / this.h < 0.9 ? 1.2 : 1.0) * sens) / this.h;
-    this.yaw = T.MathUtils.clamp(
-      this.yaw + dx * gain,
-      this.restYaw - 1.03,
-      this.restYaw + 1.03,
-    );
-    this.pitch = T.MathUtils.clamp(this.pitch - dy * gain, -1.03, 0.35);
-  }
   beginAim(x, y) {
-    if (y < this.h * 0.73) {
-      const ndc = new T.Vector3(
-        (x / this.w) * 2 - 1,
-        1 - (y / this.h) * 2,
-        0.4,
-      ).unproject(this.cam);
-      const d = ndc.sub(this.cam.position).normalize();
-      this.yaw = Math.atan2(d.x, -d.z);
-      this.pitch = Math.asin(d.y);
-    } else {
-      this.yaw = this.restYaw;
-      this.pitch = this.restPitch;
-    }
+    this.anchorX = x;
+    this.anchorY = y;
+    this.anchorYaw = this.yaw;
+    this.anchorPitch = this.pitch;
+  }
+  dragAim(x, y, sensitivity) {
+    // Player_Soldier converts the total displacement from pointer-down into Euler degrees.
+    // CanvasRatio normalizes each axis independently against the 1080 x 1920 reference.
+    const degrees = 0.05 * 0.75 * sensitivity;
+    this.yaw =
+      this.anchorYaw +
+      T.MathUtils.degToRad((((x - this.anchorX) * 1080) / this.w) * degrees);
+    this.pitch = T.MathUtils.clamp(
+      this.anchorPitch -
+        T.MathUtils.degToRad((((y - this.anchorY) * 1920) / this.h) * degrees),
+      -1.48,
+      1.48,
+    );
   }
   project(point) {
     const p = temp.copy(point).project(this.cam);
@@ -322,36 +325,47 @@ export class World {
     return { ...a, top: b.y, feet: foot.y, height: Math.max(1, foot.y - b.y) };
   }
   cross() {
-    return { x: this.w * 0.5, y: this.h * (0.5 - 0.14 * this.aim) };
+    // The original sight has its own world rotation. A sudden turn moves the
+    // scene first, and the sight briefly trails it before settling at the optical axis.
+    v.set(0, 0, -1)
+      .applyQuaternion(this.sightRotation)
+      .applyQuaternion(this.inverseView.copy(this.cam.quaternion).invert())
+      .applyMatrix4(this.cam.projectionMatrix);
+    return { x: (v.x + 1) * this.w * 0.5, y: (1 - v.y) * this.h * 0.5 };
   }
   pose(dt, holding) {
-    const k = 1 - Math.exp(-dt * 17);
+    const k = Math.min(1, dt * 10);
     this.aim = lerp(this.aim, holding ? 1 : 0, k);
     this.kick = Math.max(0, this.kick - dt * 3.8);
-    const focus = this.aim,
-      night = this.level.type === "bridge",
-      wide = this.w / this.h > 1.1;
-    this.cam.position.copy(this.eye);
-    this.cam.fov = lerp(wide ? 44 : 53, night ? 13.0 : 18.0, focus);
-    this.orient(
-      lerp(this.restYaw, this.yaw, focus),
-      lerp(this.restPitch, this.pitch, focus) + this.kick * this.kick * 0.038,
+    const focus = this.aim;
+    this.goalRotation.setFromEuler(euler.set(this.pitch, -this.yaw, 0, "YXZ"));
+    this.actorRotation.slerp(this.goalRotation, k);
+    this.actorRotation.rotateTowards(
+      this.goalRotation,
+      T.MathUtils.degToRad(10) * dt,
     );
+    this.viewRotation.slerp(this.actorRotation, Math.min(1, dt * 20));
+    this.cam.quaternion.copy(this.viewRotation);
+    this.cam.rotateX(this.kick * this.kick * 0.021);
+    this.sightRotation.slerp(this.cam.quaternion, Math.min(1, dt * 20));
+    this.sightRotation.rotateTowards(
+      this.cam.quaternion,
+      T.MathUtils.degToRad(5) * dt,
+    );
+    const cameraYaw = euler.setFromQuaternion(this.viewRotation, "YXZ").y;
+    this.overShoulder
+      .set(0.24, 1.04, 1.68)
+      .applyAxisAngle(T.Object3D.DEFAULT_UP, cameraYaw);
+    this.cam.position
+      .copy(this.eye)
+      .addScaledVector(this.overShoulder, 1 - focus);
+    this.cam.fov = lerp(80, this.scopedFov, focus);
     this.cam.updateProjectionMatrix();
-    this.cam.projectionMatrix.elements[9] = -0.28 * focus;
+    this.cam.projectionMatrix.elements[9] = -0.284 * focus;
     this.cam.projectionMatrixInverse.copy(this.cam.projectionMatrix).invert();
     if (this.shoulder) {
-      this.shoulder.visible = focus < 0.46;
-      this.shoulder.position.set(
-        -Math.min(0.65, (0.42 * this.w) / this.h),
-        -1.28,
-        -2.35,
-      );
-      this.shoulder.rotation.set(
-        0.08,
-        Math.PI - 0.38,
-        0.025 + this.kick * 0.04,
-      );
+      this.shoulder.visible = focus < 0.76;
+      this.shoulder.rotation.y = Math.PI - this.yaw - 0.48;
     }
   }
   shatter(x, y, z) {
@@ -387,9 +401,9 @@ export class World {
         state,
       kind = level.type;
     if (this.doll)
-      this.doll.rotation.y = T.MathUtils.damp(
-        this.doll.rotation.y,
-        red ? 0 : Math.PI,
+      this.doll.userData.head.rotation.y = T.MathUtils.damp(
+        this.doll.userData.head.rotation.y,
+        kind === "tutorial" ? -0.15 : red ? 0 : Math.PI,
         8,
         dt,
       );
@@ -430,11 +444,20 @@ export class World {
       }
       const phase = t * (kind === "run" ? 10 : 5) + p.phase,
         swing = Math.sin(phase) * walk;
-      p.legs[0].rotation.x = swing * 0.69;
-      p.legs[1].rotation.x = -swing * 0.69;
+      p.legs[0].rotation.x = swing * 0.69 + 0.052 * Math.sin(p.phase);
+      p.legs[1].rotation.x = -swing * 0.69 - 0.048 * Math.sin(p.phase);
       const armLift = kind === "rope" ? 0.97 : kind === "sugar" ? 0.6 : 0.07;
       p.arms[0].rotation.x = -swing * 0.58 - armLift;
       p.arms[1].rotation.x = swing * 0.58 - armLift;
+      for (let j = 0; j < 2; j++) {
+        const side = j === 0 ? 1 : -1;
+        p.knees[j].rotation.x =
+          0.065 + walk * Math.max(0, -side * Math.sin(phase)) * 0.83;
+        p.elbows[j].rotation.x =
+          -0.16 - walk * (0.3 + side * Math.cos(phase) * 0.22);
+      }
+      p.body.rotation.y = swing * 0.065 + 0.039 * Math.sin(p.phase);
+      p.body.rotation.x = -walk * 0.06;
       p.body.position.y =
         Math.sin(phase * 2) * 0.014 * walk + Math.sin(t * 1.8 + i) * 0.005;
       p.shadow.position.x = p.g.position.x;
@@ -461,20 +484,6 @@ export class World {
       this.cam.fov = 53;
       this.cam.updateProjectionMatrix();
     } else {
-      if (!holding && this.aim < 0.12 && kind !== "tutorial") {
-        const subject = state.active();
-        if (subject) {
-          const delta = this.locate(subject).sub(this.eye).normalize();
-          const targetYaw = Math.atan2(delta.x, -delta.z);
-          const margin = Math.min(0.2, (0.25 * this.w) / this.h);
-          const offset = targetYaw - this.restYaw;
-          if (Math.abs(offset) > margin)
-            this.restYaw +=
-              Math.sign(offset) *
-              (Math.abs(offset) - margin) *
-              (1 - Math.exp(-dt * 4.2));
-        }
-      }
       this.pose(dt, holding);
     }
     for (let i = this.fx.length - 1; i >= 0; i--) {

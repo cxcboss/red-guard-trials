@@ -10,7 +10,6 @@ let world,
   round,
   page = "",
   activePointer = null,
-  lastPos = null,
   previousFocus = null,
   frame = 0;
 const icons = {
@@ -435,20 +434,17 @@ function wire() {
     e.preventDefault();
     sound.unlock();
     activePointer = e.pointerId;
-    lastPos = [e.clientX, e.clientY];
     input.setPointerCapture(e.pointerId);
-    round.press(...lastPos);
+    round.press(e.clientX, e.clientY, e.timeStamp);
   });
   input.addEventListener("pointermove", (e) => {
     if (e.pointerId !== activePointer || page || !round) return;
-    const next = [e.clientX, e.clientY];
-    round.drag(...next, next[0] - lastPos[0], next[1] - lastPos[1]);
-    lastPos = next;
+    round.drag(e.clientX, e.clientY);
   });
   input.addEventListener("pointerup", (e) => {
     if (e.pointerId !== activePointer) return;
     activePointer = null;
-    if (!page) round?.release();
+    if (!page) round?.release(e.timeStamp);
   });
   const cancel = (e) => {
     if (e.pointerId === activePointer) {

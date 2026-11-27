@@ -145,19 +145,30 @@ let sand;
 function sandMaterial() {
   if (sand) return sand;
   const cv = document.createElement("canvas");
-  cv.width = cv.height = 128;
+  cv.width = cv.height = 256;
   const c = cv.getContext("2d"),
-    r = seed(73);
-  c.fillStyle = "#d6ac76";
-  c.fillRect(0, 0, 128, 128);
-  for (let i = 0; i < 5500; i++) {
-    c.fillStyle = r() > 0.5 ? "rgba(98,64,34,.075)" : "rgba(255,231,187,.12)";
-    c.fillRect(r() * 128, r() * 128, 1 + r() * 2, 1 + r() * 2);
-  }
+    pixels = c.createImageData(256, 256),
+    random = seed(73);
+  for (let y = 0; y < 256; y++)
+    for (let x = 0; x < 256; x++) {
+      const coarse = noise(x / 32, y / 32, 8) - 0.5;
+      const grain =
+        32 * coarse +
+        25 * (noise(x / 8, y / 8, 32) - 0.5) +
+        15 * (noise(x / 3.2, y / 3.2, 80) - 0.5) +
+        36 * (random() - 0.5);
+      const index = 4 * (y * 256 + x);
+      pixels.data[index] = 209 + grain;
+      pixels.data[index + 1] = 164 + grain * 0.95;
+      pixels.data[index + 2] = 110 + grain * 0.78;
+      pixels.data[index + 3] = 255;
+    }
+  c.putImageData(pixels, 0, 0);
   const t = new T.CanvasTexture(cv);
   t.colorSpace = T.SRGBColorSpace;
   t.wrapS = t.wrapT = T.RepeatWrapping;
-  t.repeat.set(25, 25);
+  t.repeat.set(16, 16);
+  t.anisotropy = 4;
   sand = new T.MeshStandardMaterial({ map: t, roughness: 1 });
   return sand;
 }
@@ -183,57 +194,164 @@ function tree(p, x, z, size) {
     );
   }
 }
-function sky(p) {
-  const random = seed(643);
-  for (let i = 0; i < 28; i++) {
-    const x = random() * 135 - 67,
-      z = -38 - random() * 22,
-      y = 5 + random() * 9;
-    for (let j = 0; j < 3; j++)
-      ball(
-        p,
-        x + j * 1.5,
-        y + (j === 1 ? 0.47 : 0),
-        z,
-        1.7 + random() * 2,
-        0.66 + random() * 0.64,
-        1.38,
-        glow("#e6f1ed"),
-        10,
-      );
+// Periodic lattice noise keeps the ground tile and the sky's east/west seam continuous.
+function noise(x, y, period) {
+  function hash(a, b) {
+    a = ((a % period) + period) % period;
+    b = ((b % period) + period) % period;
+    let n = Math.imul(a + 17, 374761393) + Math.imul(b + 53, 668265263);
+    n = Math.imul(n ^ (n >>> 13), 1274126177);
+    return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
   }
+  const ix = Math.floor(x),
+    iy = Math.floor(y);
+  let fx = x - ix,
+    fy = y - iy;
+  fx *= fx * (3 - 2 * fx);
+  fy *= fy * (3 - 2 * fy);
+  return T.MathUtils.lerp(
+    T.MathUtils.lerp(hash(ix, iy), hash(ix + 1, iy), fx),
+    T.MathUtils.lerp(hash(ix, iy + 1), hash(ix + 1, iy + 1), fx),
+    fy,
+  );
 }
-export function field(p, sugar = false) {
-  const a = group(p),
-    random = seed(32);
+let skyMaterial, skyGeometry;
+function sky(p) {
+  if (!skyMaterial) {
+    const cv = document.createElement("canvas");
+    cv.width = 1024;
+    cv.height = 256;
+    const c = cv.getContext("2d"),
+      pixels = c.createImageData(cv.width, cv.height);
+    for (let y = 0; y < cv.height; y++)
+      for (let x = 0; x < cv.width; x++) {
+        const h = y / 255,
+          u = x / 1024,
+          v = y / 256;
+        const density =
+          0.5 * noise(u * 24, v * 9, 24) +
+          0.27 * noise(u * 48, v * 20, 48) +
+          0.15 * noise(u * 96, v * 40, 96) +
+          0.08 * noise(u * 192, v * 84, 192);
+        const bank = Math.exp(-Math.pow((h - 0.54) / 0.18, 2));
+        const cloud = T.MathUtils.smoothstep(density, 0.46, 0.69) * bank;
+        const haze = T.MathUtils.smoothstep(h, 0.38, 0.66);
+        const rgb = [107 + 87 * haze, 184 + 34 * haze, 238 - 7 * haze];
+        const tint = [245, 237, 234];
+        const i = 4 * (y * cv.width + x);
+        for (let k = 0; k < 3; k++)
+          pixels.data[i + k] = T.MathUtils.lerp(rgb[k], tint[k], cloud * 0.88);
+        pixels.data[i + 3] = 255;
+      }
+    c.putImageData(pixels, 0, 0);
+    const tex = new T.CanvasTexture(cv);
+    tex.colorSpace = T.SRGBColorSpace;
+    tex.wrapS = T.RepeatWrapping;
+    skyMaterial = new T.MeshBasicMaterial({
+      map: tex,
+      side: T.BackSide,
+      fog: false,
+      depthWrite: false,
+    });
+    skyGeometry = new T.CylinderGeometry(64, 64, 65, 64, 1, true);
+  }
+  const backdrop = new T.Mesh(skyGeometry, skyMaterial);
+  backdrop.position.y = 11;
+  backdrop.renderOrder = -1;
+  p.add(backdrop);
+}
+let foliage, concrete;
+function distantGrove(p) {
+  if (!foliage) {
+    const cv = document.createElement("canvas");
+    cv.width = 768;
+    cv.height = 64;
+    const c = cv.getContext("2d"),
+      rnd = seed(268);
+    for (let i = 0; i < 24; i++) {
+      const x = rnd() * cv.width,
+        breadth = 13 + rnd() * 64;
+      for (let j = 0; j < breadth; j++) {
+        const offset = (rnd() - 0.5) * breadth;
+        const height =
+          4 + (1 - (Math.abs(offset) * 2) / breadth) * (4 + rnd() * 26);
+        c.fillStyle = ["#7e9870", "#89a17a", "#6a8d6a", "#92a980"][j % 4];
+        c.beginPath();
+        c.ellipse(
+          x + offset,
+          62 - height * 0.32,
+          1 + rnd() * 3,
+          height * 0.65,
+          0,
+          0,
+          Math.PI * 2,
+        );
+        c.fill();
+      }
+    }
+    const map = new T.CanvasTexture(cv);
+    map.colorSpace = T.SRGBColorSpace;
+    foliage = new T.MeshBasicMaterial({
+      map,
+      transparent: true,
+      alphaTest: 0.35,
+      side: T.DoubleSide,
+    });
+  }
+  const ribbon = new T.Mesh(new T.PlaneGeometry(49, 2.7), foliage);
+  ribbon.position.set(0, 3.59, -30);
+  ribbon.userData.baked = true;
+  p.add(ribbon);
+}
+function platformSurface() {
+  if (concrete) return concrete;
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = 256;
+  const c = cv.getContext("2d"),
+    pixels = c.createImageData(256, 256),
+    rnd = seed(45);
+  for (let y = 0; y < 256; y++)
+    for (let x = 0; x < 256; x++) {
+      const value =
+        153 +
+        26 * noise(x / 32, y / 32, 8) +
+        31 * (noise(x / 8, y / 8, 32) - 0.5) +
+        15 * (rnd() - 0.5);
+      const i = 4 * (y * 256 + x);
+      pixels.data[i] = value;
+      pixels.data[i + 1] = value + 1;
+      pixels.data[i + 2] = value + 3;
+      pixels.data[i + 3] = 255;
+    }
+  c.putImageData(pixels, 0, 0);
+  const map = new T.CanvasTexture(cv);
+  map.colorSpace = T.SRGBColorSpace;
+  map.wrapS = map.wrapT = T.RepeatWrapping;
+  map.repeat.set(5, 2);
+  map.anisotropy = 4;
+  concrete = new T.MeshStandardMaterial({ map, roughness: 1 });
+  return concrete;
+}
+export function field(p, kind) {
+  const sugar = ["sugar", "trace"].includes(kind);
+  const a = group(p);
   box(a, 0, -0.17, -7, 74, 0.3, 76, sandMaterial());
-  sky(a);
+  sky(p);
+  distantGrove(p);
   for (const s of [-1, 1]) {
-    box(a, s * 17, 1.36, -9, 0.45, 2.76, 40, "#e2b776");
-    box(a, s * 17, 2.78, -9, 0.48, 0.1, 40, "#eac89b");
-    for (let i = 0; i < 14; i++)
-      box(a, s * 16.75, 1.37, -28 + i * 3, 0.1, 2.74, 0.19, "#c9a577");
+    box(a, s * 17, 1.31, -9, 0.45, 2.65, 40, "#e6b866");
+    box(a, s * 17, 2.65, -9, 0.48, 0.06, 40, "#edc67d");
   }
-  box(a, 0, 1.32, -29, 34, 2.7, 0.4, "#e2bc85");
-  for (let i = 0; i < 30; i++) {
-    const x = i * 2.9 - 43;
-    ball(
-      a,
-      x,
-      1.3,
-      -32 - random() * 3,
-      2 + random() * 2,
-      1.45 + random() * 2.2,
-      2,
-      "#8ea57d",
-      9,
-    );
+  box(a, 0, 1.34, -29, 34, 2.74, 0.4, "#edbd70");
+  if (kind === "run") {
+    box(a, 0, 0.016, -16, 33, 0.02, 0.13, "#43c562");
+    box(a, 0, 0.017, 3, 33, 0.02, 0.13, "#eee5c9");
+  } else {
+    box(a, -4.2, 0.016, -9.5, 0.13, 0.02, 40, "#29d640").rotation.y = 0.29;
   }
-  box(a, 0, 0.016, -16, 33, 0.02, 0.13, "#4cae78");
-  box(a, 0, 0.017, 3, 33, 0.02, 0.13, "#e9e2c9");
   box(a, 2, 1.64, 9, 14, 3.28, 6, "#9b9d95");
-  box(a, 2, 3.29, 9, 14.1, 0.07, 6.08, "#c2bdb0");
-  tree(a, -5, -17, 1.45);
+  box(a, 2, 3.29, 9, 14.1, 0.07, 6.08, platformSurface());
+  if (sugar) tree(a, -8, -18, 1.4);
   if (sugar) {
     for (let i = 0; i < 5; i++) {
       const x = -9 + i * 4.4;
@@ -246,8 +364,10 @@ export function field(p, sugar = false) {
   }
   bake(a);
   const d = doll(p);
-  d.position.set(-5, 0, -15);
-  d.scale.setScalar(1.7);
+  d.position.set(-6.7, 0, -12);
+  d.scale.setScalar(2.3);
+  d.rotation.y = Math.PI * 0.47;
+  floorShadow(p, -6.7, 0, -12, 2.4, 1.5);
   return d;
 }
 const glass = new T.MeshStandardMaterial({
