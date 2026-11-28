@@ -172,6 +172,9 @@ function show(key, title, html) {
   $("sheet").focus({ preventScroll: true });
 }
 function closeSheet(focus = true) {
+  if (page && location.hash === "#" + page) {
+    history.replaceState(history.state, "", location.pathname + location.search);
+  }
   if (page === "skins") {
     world.setUniformPreview(null);
     $("stage").classList.remove("fitting");
@@ -414,7 +417,17 @@ function dismiss() {
     home(true);
   else closeSheet();
 }
+function openLinkedMenu() {
+  if (round) return;
+  const key = location.hash.slice(1);
+  if (key === page) return;
+  if (key === "skins" || key === "levels") {
+    if (page) closeSheet(false);
+    openPage(key);
+  } else if (page === "skins" || page === "levels") dismiss();
+}
 function wire() {
+  window.addEventListener("hashchange", openLinkedMenu);
   $("start").onclick = start;
   $("settings").onclick = () => {
     sound.unlock();
@@ -563,7 +576,7 @@ try {
   wire();
   paintIcons();
   home();
-  if (location.hash === "#skins" || location.hash === "#levels") openPage(location.hash.slice(1));
+  openLinkedMenu();
   $("boot").hidden = true;
   $("world").addEventListener("webglcontextlost", (e) => {
     e.preventDefault();
