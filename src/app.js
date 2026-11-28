@@ -1,8 +1,27 @@
 import { World } from "./world.js";
 import { Round } from "./round.js";
 import { Sound } from "./audio.js";
-import { levels, hints, load, save, missions } from "./campaign.js";
+import {
+  levels,
+  hints,
+  load,
+  save,
+  missions,
+  isLevelAvailable,
+} from "./campaign.js";
 import { suits } from "./models.js";
+import {
+  settleRound,
+  purchaseUpgrade,
+  equipUniform,
+  claimReward,
+} from "./progression.js";
+const groups = {
+  tutorial: "入门训练",
+  regular: "常规执勤",
+  bonus: "奖励挑战",
+  hardcore: "硬核挑战",
+};
 const $ = (s) => document.getElementById(s),
   data = load(),
   sound = new Sound(data.settings);
@@ -40,6 +59,7 @@ function paintIcons() {
   });
 }
 function home(preserve = false) {
+  if (round) sound.quiet();
   round = null;
   activePointer = null;
   closeSheet(false);
@@ -49,7 +69,9 @@ function home(preserve = false) {
   const l = levels[data.selected];
   $("coins").textContent = data.coins;
   $("home-chapter").textContent =
-    "第 " + String(l.id + 1).padStart(2, "0") + " / 15 关";
+    l.group === "regular"
+      ? "常规执勤 · 第 " + (data.regularRounds + 1) + " 轮"
+      : groups[l.group];
   $("current-name").textContent = l.name;
   $("current-place").textContent = l.place;
   $("claim-dot").hidden = !missions.some(
@@ -75,36 +97,22 @@ function start() {
 }
 function result({ win, reason }) {
   const l = round.level;
-  if (!["run", "trace"].includes(l.type)) data.hits += round.hits;
-  data.shots += round.shots;
-  const payout = win
-    ? 45 + l.goal * 9 + Math.max(0, round.hits - round.errors) * 3
-    : 0;
-  if (win) {
-    const best = data.completed[l.id];
-    data.completed[l.id] = {
-      time: Math.min(best?.time ?? Infinity, round.elapsed),
-      wins: (best?.wins || 0) + 1,
-    };
-    data.coins += payout;
-    data.unlocked = Math.max(
-      data.unlocked,
-      Math.min(levels.length - 1, l.id + 1),
-    );
-    data.selected = Math.min(levels.length - 1, l.id + 1);
-  }
+  const payout = settleRound(data, round, win);
   save(data);
   const stat = ["run", "trace"].includes(l.type)
     ? ["完成进度", Math.round(round.progress * 100) + "%"]
-    : ["命中 / 开火", round.hits + " / " + round.shots];
+    : l.type === "bonus"
+      ? [
+          "本场 / 最高分",
+          round.hits + " / " + (data.completed[l.id]?.bestScore ?? 0),
+        ]
+      : ["命中 / 开火", round.hits + " / " + round.shots];
   const body =
     '<div class="score">' +
     (win ? "挑战成功" : "挑战失败") +
     '</div><p class="result-text">' +
     (win
-      ? l.id === 14
-        ? "你已完成全部 15 关。"
-        : "已完成" + l.name + "，获得 " + payout + " 枚执勤币。"
+      ? "已完成" + l.name + "，获得 " + payout + " 枚执勤币。"
       : reason + "。" + hints[l.type] + "。") +
     "</p>" +
     '<div class="statgrid"><div><span>' +
@@ -114,15 +122,9 @@ function result({ win, reason }) {
     "</b></div><div><span>本局用时</span><b>" +
     Math.round(round.elapsed) +
     " 秒</b></div></div>" +
-    (win && l.id === 14
-      ? btn("home", "返回大厅", "full") + btn("retry", "重玩本关", "secondary")
-      : btn(win ? "next" : "retry", win ? "下一关" : "重新挑战", "full") +
-        btn("home", "返回大厅", "secondary"));
-  show(
-    "result",
-    "第 " + String(l.id + 1).padStart(2, "0") + " 关 · " + l.name,
-    body,
-  );
+    btn(win ? "next" : "retry", win ? "继续执勤" : "重新挑战", "full") +
+    btn("home", "返回大厅", "secondary");
+  show("result", l.name, body);
 }
 function btn(action, label, cls = "small-action", disabled = false) {
   return (
@@ -216,34 +218,47 @@ function showSettings(inGame = false) {
 }
 function openPage(k) {
   if (k === "levels") {
-    const items = levels
-      .map((l) => {
-        const locked = l.id > data.unlocked,
-          won = data.completed[l.id];
-        return (
-          '<button class="list-row ' +
-          (l.id === data.selected ? "selected" : "") +
-          '" data-action="level-' +
-          l.id +
-          '" ' +
-          (locked ? "disabled" : "") +
-          '><span class="num">' +
-          String(l.id + 1).padStart(2, "0") +
-          "</span><strong>" +
-          l.name +
-          "</strong><em>" +
-          (locked
-            ? "未解锁"
-            : l.id === data.selected
-              ? "已选择"
-              : won
-                ? "已完成"
-                : "可挑战") +
-          "</em></button>"
-        );
-      })
+    const items = Object.entries(groups)
+      .map(
+        ([key, title]) =>
+          '<h3 class="section-title">' +
+          title +
+          "</h3>" +
+          levels
+            .filter((l) => l.group === key)
+            .map((l) => {
+              const locked = !isLevelAvailable(data, l.id),
+                won = data.completed[l.id];
+              return (
+                '<button class="list-row ' +
+                (l.id === data.selected ? "selected" : "") +
+                '" data-action="level-' +
+                l.id +
+                '" ' +
+                (locked ? "disabled" : "") +
+                '><span class="num">' +
+                String(l.id + 1).padStart(2, "0") +
+                "</span><strong>" +
+                l.name +
+                "</strong><em>" +
+                (locked
+                  ? "未解锁"
+                  : l.id === data.selected
+                    ? "已选择"
+                    : won
+                      ? "已完成"
+                      : "可挑战") +
+                "</em></button>"
+              );
+            })
+            .join(""),
+      )
       .join("");
-    show(k, "关卡　" + Object.keys(data.completed).length + " / 15", items);
+    show(
+      k,
+      "关卡　" + Object.keys(data.completed).length + " / " + levels.length,
+      items,
+    );
   } else if (k === "gear") {
     let body =
       '<h3 class="section-title">装备升级 · 余额 ' + data.coins + "</h3>";
@@ -267,7 +282,7 @@ function openPage(k) {
       );
     }
     body += '<h3 class="section-title">制服</h3>';
-    ["绯红三角", "暮紫圆环", "深海方块"].forEach((name, i) => {
+    ["绯红圆环", "暮紫三角", "深海方块"].forEach((name, i) => {
       const owned = data.owned.includes(i),
         price = i * 150;
       body += row(
@@ -332,7 +347,7 @@ function action(name) {
   const [type, id] = name.split("-");
   if (type === "level") {
     const n = Number(id);
-    if (n <= data.unlocked) {
+    if (isLevelAvailable(data, n)) {
       data.selected = n;
       save(data);
       home(true);
@@ -340,30 +355,11 @@ function action(name) {
     return;
   }
   if (type === "up") {
-    const cost = 70 + data[id] * 65;
-    if (data[id] < 3 && data.coins >= cost) {
-      data[id]++;
-      data.coins -= cost;
-      sound.play("coin");
-    }
+    if (purchaseUpgrade(data, id)) sound.play("coin");
   } else if (type === "skin") {
-    const n = Number(id);
-    if (!data.owned.includes(n)) {
-      if (data.coins < n * 150) return;
-      data.coins -= n * 150;
-      data.owned.push(n);
-    }
-    data.skin = n;
-    world.lobby(n);
+    if (equipUniform(data, Number(id))) world.lobby(data.skin);
   } else if (type === "sight") data.sight = 1 - data.sight;
-  else if (type === "claim") {
-    const m = missions.find((v) => v.id === id);
-    if (m && !data.claimed.includes(id) && m.value(data) >= m.goal) {
-      data.claimed.push(id);
-      data.coins += m.reward;
-      sound.play("coin");
-    }
-  }
+  else if (type === "claim" && claimReward(data, id)) sound.play("coin");
   save(data);
   $("coins").textContent = data.coins;
   openPage(page);
@@ -435,11 +431,13 @@ function wire() {
     sound.unlock();
     activePointer = e.pointerId;
     input.setPointerCapture(e.pointerId);
-    round.press(e.clientX, e.clientY, e.timeStamp);
+    const rect = input.getBoundingClientRect();
+    round.press(e.clientX - rect.left, e.clientY - rect.top, e.timeStamp);
   });
   input.addEventListener("pointermove", (e) => {
     if (e.pointerId !== activePointer || page || !round) return;
-    round.drag(e.clientX, e.clientY);
+    const rect = input.getBoundingClientRect();
+    round.drag(e.clientX - rect.left, e.clientY - rect.top);
   });
   input.addEventListener("pointerup", (e) => {
     if (e.pointerId !== activePointer) return;
@@ -506,7 +504,9 @@ function tick(t) {
       if (round) round.update(dt);
       else world.update(dt, null);
     }
-    sound.update(page ? "pause" : round ? "round" : "home");
+    sound.update(
+      page ? "pause" : round?.cinematic ? "flight" : round ? "round" : "home",
+    );
   }
   frame = requestAnimationFrame(tick);
 }

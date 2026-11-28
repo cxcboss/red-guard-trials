@@ -106,6 +106,21 @@ export class Sound {
         n(1700, 420, 0.44, 0.22, 0.12);
         n(760, 190, 0.27, 0.13, 0.29);
         break;
+      case "flight":
+        n(1400, 240, 0.82, 0.2, 0.1, 0.45);
+        v("sine", 93, 47, 1.15, 0.11);
+        break;
+      case "pass":
+        n(640, 2800, 0.47, 0.2, 0, 0.5);
+        break;
+      case "rope":
+        n(2100, 460, 0.24, 0.29);
+        v("triangle", 157, 49, 0.27, 0.1);
+        break;
+      case "rapid":
+        n(2600, 640, 0.11, 0.51);
+        v("triangle", 126, 51, 0.13, 0.22);
+        break;
       case "reload":
         n(1200, 540, 0.27, 0.32, 0.1 / speed);
         v("square", 126, 85, 0.13, 0.05, 0.14 / speed);
@@ -123,6 +138,8 @@ export class Sound {
         v("sine", 2480, 1650, 0.52, 0.045, 0.64);
         break;
       case "hit":
+        n(840, 117, 0.16, 0.25);
+        v("sine", 115, 47, 0.14, 0.11);
         v("sine", 930, 710, 0.1, 0.105, 0.055);
         break;
       case "win":
@@ -145,7 +162,7 @@ export class Sound {
         break;
       case "green":
         [392, 440, 349, 392, 523, 466, 392, 349, 440, 392].forEach((f, i) => {
-          const t = i * 0.421;
+          const t = (i * 0.399) / speed;
           v("triangle", f, f * 0.985, 0.33, 0.057, t);
           v("sine", f * 2, f * 1.99, 0.18, 0.019, t + 0.018);
         });
@@ -163,7 +180,8 @@ export class Sound {
       !this.ctx ||
       this.ctx.state !== "running" ||
       !this.settings.music ||
-      mode === "pause"
+      mode === "pause" ||
+      mode === "flight"
     )
       return;
     const t = this.ctx.currentTime;

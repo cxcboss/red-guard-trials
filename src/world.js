@@ -5,6 +5,9 @@ import {
   runner,
   floorShadow,
   disposeBaked,
+  updateGuardPose,
+  updateRunnerPose,
+  makeCharacterOutline,
   box,
   ball,
   bake,
@@ -13,6 +16,12 @@ import {
 } from "./models.js";
 import { field, hall, theatre } from "./sets.js";
 
+import { contestantSpawns, bridgeQueue, finishLineX } from "./staging.js";
+import { breakPane } from "./glass.js";
+import { moveOnLight } from "./light-movement.js";
+import { contactAt } from "./contact.js";
+import { ShotCamera } from "./shot-camera.js";
+
 const v = new T.Vector3(),
   temp = new T.Vector3(),
   euler = new T.Euler(0, 0, 0, "YXZ");
@@ -20,7 +29,7 @@ const rim = new T.MeshBasicMaterial({ color: "#ff454c", side: T.BackSide });
 rim.onBeforeCompile = (s) => {
   s.vertexShader = s.vertexShader.replace(
     "#include <begin_vertex>",
-    "vec3 transformed = position + normal * 0.018;",
+    "vec3 transformed = position + normal * 0.008;",
   );
 };
 const lerp = T.MathUtils.lerp;
@@ -39,6 +48,7 @@ export class World {
     this.scene.add(this.cam);
     this.env = new T.Group();
     this.scene.add(this.env);
+    this.shotView = new ShotCamera(this.scene);
     this.skyLight = new T.HemisphereLight(0xfff4e7, 0x758189, 1.7);
     this.scene.add(this.skyLight);
     this.sun = new T.DirectionalLight(0xffe7cf, 2.05);
@@ -65,7 +75,11 @@ export class World {
   clear() {
     disposeBaked(this.env);
     this.env.clear();
+    this.env.userData.sentries = [];
+    this.shotView.stop();
     this.shoulder = null;
+    this.sentries = [];
+    this.aimLines = [];
     this.people = [];
     this.tiles = [];
     this.fx = [];
@@ -121,29 +135,23 @@ export class World {
     this.heroShadow.position.x = x;
   }
   person(i, x, z) {
-    const number = 100 + ((i * 67 + this.level.id * 31 + 13) % 356);
-    const p = runner(this.env, i, number);
+    const number = Math.floor(Math.random() * 456);
+    const p = runner(this.env, i, number, {
+      guard: this.level.type === "hard",
+    });
     p.g.position.set(x, 0, z);
     p.baseX = x;
     p.baseZ = z;
     p.id = number;
     p.phase = i * 1.89;
-    p.rims = [];
+    p.proLevel = 0.7 + Math.random() * 0.7;
+    p.motionRate = 0.9 + Math.random() * 0.2;
+    p.rims = makeCharacterOutline(p, rim);
     p.dead = false;
     p.fall = 0;
     p.target = false;
-    p.g.traverse((o) => {
-      if (o.isMesh && o.userData.baked)
-        p.rims.push(new T.Mesh(o.geometry, rim));
-    });
-    const meshes = [];
-    p.g.traverse((o) => {
-      if (o.isMesh && o.userData.baked) meshes.push(o);
-    });
-    meshes.forEach((m, k) => {
-      m.add(p.rims[k]);
-      p.rims[k].visible = false;
-    });
+    p.motionTime = 0;
+    p.travel = 0;
     p.shadow = floorShadow(this.env, x, 0, z, 0.98, 0.61);
     this.people.push(p);
     return p;
@@ -168,85 +176,65 @@ export class World {
       night ? 9.4 : 8.4,
     );
     this.center = new T.Vector3(0, 1, kind === "bridge" ? -12 : -7);
-    if (kind === "rope") {
-      for (const side of [-1, 1])
-        for (let i = 0; i < 4; i++) {
-          const p = this.person(
-            this.people.length,
-            side * (2.2 + i * 1.12),
-            -6 + (i % 2 ? 0.17 : -0.13),
+    for (const [i, [x, z]] of contestantSpawns(
+      kind,
+      kind === "hard" ? level.goal : undefined,
+    ).entries()) {
+      const p = this.person(i, x, z);
+      p.g.rotation.y =
+        kind === "rope"
+          ? (-Math.sign(x) * Math.PI) / 2
+          : kind === "run"
+            ? Math.PI
+            : kind === "bridge"
+              ? 0
+              : 0.25 + Math.sin(i * 2.3) * 1.25;
+      if (kind === "sugar") {
+        const dish = group(p.anchors.leftHand, 0.01, -0.01, 0.008);
+        dish.scale.setScalar(0.61);
+        for (const sign of [-1, 1]) {
+          const bit = ball(
+            dish,
+            sign * 0.039,
+            0,
+            0,
+            0.068,
+            0.012,
+            0.083,
+            "#d99943",
+            16,
           );
-          p.g.rotation.y = -side * 1.56;
+          if (sign > 0) p.cookieBit = bit;
         }
+      }
+    }
+    if (kind === "rope") {
       for (const sign of [-1, 1]) {
-        const half = group(this.env, sign * 1.83, 1.01, -6);
-        tube(half, [0, 0, 0], [sign * 4.25, 0, 0], 0.06, "#ceaa74", 0.06, 10);
-        tube(half, [0, 0, 0], [-sign * 1.83, 0, 0], 0.06, "#bd9969", 0.06, 10);
-        this.ropeEnds.push(bake(half));
+        const part = group(this.env, sign * 2, 1.02, -6);
+        tube(part, [-sign * 2, 0, 0], [sign * 6.75, 0, 0], 0.045, "#c79c62");
+        this.ropeEnds.push(bake(part));
       }
+      this.hangingRope = group(this.env);
+      tube(this.hangingRope, [0, 0, 0], [0, -6.65, 0], 0.056, "#ec5553");
+      this.hangingRope.visible = false;
       this.knot = group(this.env);
-      ball(this.knot, 0, 0, 0, 0.24, 0.17, 0.17, glow("#fd424d"), 12);
-      bake(this.knot);
-      this.knot.position.set(-2, 1.06, -6);
-    } else if (kind === "bridge") {
-      for (let i = 0; i < level.goal; i++) {
-        const p = this.person(
-          i,
-          ((i % 3) - 1) * 1.14,
-          -22 - Math.floor(i / 3) * 0.72,
+      ball(this.knot, 0, 0, 0, 0.14, 0.08, 0.08, glow("#fa544e"), 12);
+      this.knot.visible = false;
+    }
+    this.sentries = this.env.userData.sentries;
+    if (kind === "tutorial") {
+      for (const person of this.people) {
+        const line = tube(
+          this.env,
+          [0, 0, 0],
+          [0, 1, 0],
+          0.008,
+          glow("#e73b32"),
+          0.008,
+          5,
         );
-        p.g.rotation.y = 0.09;
-      }
-    } else if (kind === "run") {
-      for (let i = 0; i < 7; i++) {
-        const p = this.person(
-          i,
-          i === 0 ? 0 : (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 1.6,
-          2 + Math.sin(i) * 0.52,
-        );
-        p.g.rotation.y = Math.PI;
-      }
-    } else {
-      const pos = [
-        [-0.65, -7],
-        [1.75, -8.6],
-        [-1.85, -5.3],
-        [0.4, -10.3],
-        [4.5, -5.5],
-        [-4.8, -11.8],
-        [3.9, -12.6],
-        [0.5, -3.4],
-        [-6, -6.8],
-        [6, -9.8],
-        [-2, -13.2],
-        [0.8, -15],
-      ];
-      const n =
-        kind === "tutorial" ? 6 : Math.min(12, Math.max(8, level.goal + 3));
-      for (let i = 0; i < n; i++) {
-        const p = this.person(i, ...pos[i]);
-        p.g.rotation.y = 0.19 + Math.sin(i) * 0.85;
-        if (kind === "sugar") {
-          const dish = group(p.g, 0, 0.9, 0.26);
-          dish.rotation.x = 1.12;
-          for (const s of [-1, 1]) {
-            const bit = ball(
-              dish,
-              s * 0.053,
-              0,
-              0,
-              0.084,
-              0.029,
-              0.121,
-              "#dfa34e",
-              12,
-            );
-            if (s > 0) p.cookieBit = bit;
-          }
-          p.arms.forEach((arm, j) => {
-            arm.rotation.z = j ? 0.22 : -0.22;
-          });
-        }
+        line.visible = false;
+        this.aimLines.push({ person, line });
       }
     }
     if (!["run", "trace"].includes(kind)) {
@@ -267,13 +255,13 @@ export class World {
     if (this.shoulder) {
       this.shoulder.position.copy(this.eye).addScaledVector(right, -0.12);
       this.shoulder.position.y -= 1.64;
-      this.shoulder.rotation.y = Math.PI - this.yaw - 0.48;
+      this.shoulder.rotation.y = Math.PI - this.yaw - 0.48 * (1 - this.aim);
     }
     this.pose(0, false);
     this.render();
   }
-  angles(point) {
-    const d = v.copy(point).sub(this.eye).normalize();
+  angles(point, origin = this.eye) {
+    const d = v.copy(point).sub(origin).normalize();
     this.yaw = Math.atan2(d.x, -d.z);
     this.pitch = Math.asin(d.y);
   }
@@ -281,14 +269,44 @@ export class World {
   target(p, on) {
     p.target = on;
     if (p.cookieBit) {
-      p.cookieBit.position.x = on ? 0.105 : 0.053;
+      p.cookieBit.position.x = on ? 0.083 : 0.039;
       p.cookieBit.rotation.z = on ? -0.43 : 0;
     }
-    for (const r of p.rims) r.visible = on;
+    for (const r of p.rims) r.visible = on && this.level.type !== "hard";
   }
-  locate(p, height = 1.02) {
+  locate(p, anchor = "chest") {
     if (p === this.knot) return this.knot.position.clone();
-    return p.g.localToWorld(new T.Vector3(0, height, 0));
+    if (typeof anchor === "number")
+      return p.g.localToWorld(new T.Vector3(0, anchor, 0));
+    return p.anchors[anchor].getWorldPosition(new T.Vector3());
+  }
+  contact(cross, state) {
+    if (this.level.type === "rope" && this.knot.visible) {
+      const mark = this.knot.position;
+      const start = this.project(mark),
+        end = this.project(v.copy(mark).add(new T.Vector3(0, -6.6, 0)));
+      const dx = end.x - start.x,
+        dy = end.y - start.y;
+      const t = T.MathUtils.clamp(
+        ((cross.x - start.x) * dx + (cross.y - start.y) * dy) /
+          Math.max(1, dx * dx + dy * dy),
+        0,
+        1,
+      );
+      const reach = Math.max(6, this.h * (0.007 + 0.007 * this.aim));
+      if (
+        Math.hypot(cross.x - start.x - t * dx, cross.y - start.y - t * dy) <
+          reach &&
+        start.visible
+      )
+        return { zone: "rope", point: mark.clone() };
+    }
+    return contactAt(this, cross, this.level.type === "bridge");
+  }
+  muzzle() {
+    return this.shoulder.userData.anchors.muzzle.getWorldPosition(
+      new T.Vector3(),
+    );
   }
   beginAim(x, y) {
     this.anchorX = x;
@@ -320,9 +338,17 @@ export class World {
   }
   screen(p) {
     const a = this.project(this.locate(p)),
-      b = this.project(this.locate(p, 1.65)),
+      head = this.locate(p, "head");
+    head.y += 0.16;
+    const b = this.project(head),
       foot = this.project(this.locate(p, 0.02));
-    return { ...a, top: b.y, feet: foot.y, height: Math.max(1, foot.y - b.y) };
+    return {
+      ...a,
+      top: b.y,
+      labelX: b.x,
+      feet: foot.y,
+      height: Math.max(1, foot.y - b.y),
+    };
   }
   cross() {
     // The original sight has its own world rotation. A sudden turn moves the
@@ -365,136 +391,309 @@ export class World {
     this.cam.projectionMatrixInverse.copy(this.cam.projectionMatrix).invert();
     if (this.shoulder) {
       this.shoulder.visible = focus < 0.76;
-      this.shoulder.rotation.y = Math.PI - this.yaw - 0.48;
+      this.shoulder.rotation.y = Math.PI - this.yaw - 0.48 * (1 - this.aim);
     }
   }
-  shatter(x, y, z) {
-    for (let j = 0; j < 12; j++) {
-      const m = box(
-        this.env,
-        x + Math.sin(j) * 0.68,
-        y + 0.05,
-        z + Math.cos(j) * 0.55,
-        0.18 + (j % 3) * 0.12,
-        0.065,
-        0.22,
-        "#c4f0f2",
-      );
-      this.fx.push({
-        m,
-        vx: Math.sin(j * 3) * 1.7,
-        vy: 0.5 + (j % 4) * 0.6,
-        vz: Math.cos(j * 1.3) * 1.3,
-        t: 0,
+  shatter(x, y, z, point) {
+    breakPane(this.env, this.fx, x, y, z, point);
+  }
+  fireEffect() {
+    if (!this.shoulder) return;
+    const muzzle = this.muzzle(),
+      socket = this.shoulder.userData.anchors.muzzle;
+    const forward = new T.Vector3(1, 0, 0).applyQuaternion(
+      socket.getWorldQuaternion(new T.Quaternion()),
+    );
+    if (!this.flashMaterial) {
+      const cv = document.createElement("canvas");
+      cv.width = cv.height = 96;
+      const ctx = cv.getContext("2d"),
+        rad = ctx.createRadialGradient(48, 48, 0, 48, 48, 48);
+      for (const [at, col] of [
+        [0, "#fffde1"],
+        [0.12, "#fff8bb"],
+        [0.26, "#ffcf4abb"],
+        [0.48, "#ff872555"],
+        [0.8, "#ffbd5211"],
+        [1, "#fff0c200"],
+      ])
+        rad.addColorStop(at, col);
+      ctx.fillStyle = rad;
+      ctx.fillRect(0, 0, 96, 96);
+      ctx.strokeStyle = "#ffdf86c9";
+      ctx.lineWidth = 1.1;
+      for (let i = 0; i < 9; i++) {
+        const angle = i * 2.4,
+          radius = 15 + (i % 4) * 7;
+        ctx.beginPath();
+        ctx.moveTo(48 + Math.cos(angle) * 10, 48 + Math.sin(angle) * 10);
+        ctx.lineTo(
+          48 + Math.cos(angle) * radius,
+          48 + Math.sin(angle) * radius,
+        );
+        ctx.stroke();
+      }
+      this.flashMaterial = new T.SpriteMaterial({
+        map: new T.CanvasTexture(cv),
+        transparent: true,
+        depthWrite: false,
+        blending: T.AdditiveBlending,
       });
     }
+    const flash = new T.Sprite(this.flashMaterial);
+    flash.scale.set(0.49, 0.49, 1);
+    flash.position.copy(muzzle);
+    this.env.add(flash);
+    flash.position.addScaledVector(forward, 0.09);
+
+    this.fx.push({
+      m: flash,
+      t: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      spin: 0,
+      roll: 0,
+      life: 0.065,
+      flash: true,
+    });
+    const casing = tube(
+      this.env,
+      [0, -0.025, 0],
+      [0, 0.025, 0],
+      0.014,
+      "#c90",
+      0.014,
+      10,
+    );
+    casing.position.copy(muzzle).addScaledVector(forward, -0.55);
+    this.fx.push({
+      m: casing,
+      t: 0,
+      vx: 1.35,
+      vy: 1.08,
+      vz: 0.36,
+      spin: 15,
+      roll: 6,
+      life: 1.0,
+    });
   }
   update(dt, state) {
     this.time += dt;
     const t = this.time;
     if (this.mode === "home") {
       this.homePose(t);
+      updateGuardPose(this.hero, { dt, time: t, aim: 0, recoil: 0, reload: 0 });
       this.render();
       return;
     }
-    const { level, holding, red, progress, bridgeAge, bridgeIndex, ropeSide } =
-        state,
+    const { level, holding, red, progress, bridgeIndex, ropeSide } = state,
       kind = level.type;
     if (this.doll)
       this.doll.userData.head.rotation.y = T.MathUtils.damp(
         this.doll.userData.head.rotation.y,
-        kind === "tutorial" ? -0.15 : red ? 0 : Math.PI,
+        kind === "tutorial" ? -0.15 : red || state.preparingRed ? 0 : Math.PI,
         8,
         dt,
       );
     this.people.forEach((p, i) => {
+      if (state.cinematic?.contact.person === p) return;
+      const side = i % 2 ? 1 : -1;
+      let mode = "idle",
+        speed = 0,
+        jump = 0;
+      p.motionTime += dt;
       if (p.dead) {
-        p.fall = Math.min(1, p.fall + dt * 3);
-        p.g.rotation.z = p.fall * (i % 2 ? 1.43 : -1.43);
-        p.g.position.y = kind === "bridge" ? -p.fall * p.fall * 5 : -0.02;
-        p.shadow.visible = kind !== "bridge";
-        return;
-      }
-      let walk = 0;
-      if (kind === "run") {
-        p.g.position.z =
-          p.baseZ -
-          (i === 0
-            ? progress
-            : Math.min(1, progress * 0.84 + 0.045 * Math.sin(i) + t * 0.003)) *
-            18;
-        walk = (i === 0 ? holding : !red) ? 1 : 0;
-      } else if (kind === "bridge" && i === bridgeIndex) {
-        const s = Math.min(1, bridgeAge / 1.08),
-          step = Math.min(i + 1, 9);
-        const tile = this.tiles[(14 - step) * 2 + (i % 2)];
-        p.g.position.x = lerp(p.baseX, tile.position.x, s);
-        p.g.position.z = lerp(p.baseZ, tile.position.z, s);
-        p.g.position.y = Math.sin(s * Math.PI) * 1.65;
-        walk = s < 1 ? 0.75 : 0.08;
-      } else if (kind === "rope") {
-        p.g.position.x = p.baseX + Math.sin(t * 3) * 0.12;
-        p.g.rotation.z = Math.sin(t * 3 + i * 0.12) * 0.07;
-      } else if (kind === "light" || kind === "bonus" || kind === "hard") {
-        walk = kind === "light" && red && !p.target ? 0 : 0.62;
-        if (walk) {
-          p.g.position.x = p.baseX + Math.sin(t * 0.72 + i) * 0.66;
-          p.g.position.z = p.baseZ + Math.sin(t * 0.43 + i) * 0.48;
+        p.fall = Math.min(1, p.fall + dt * 1.75);
+        if (p.dropped) {
+          p.dropTime = (p.dropTime || 0) + dt;
+          p.g.position.y = p.dropY - 4.9 * p.dropTime ** 2;
+          p.shadow.visible = false;
+          p.g.visible = p.g.position.y > -16;
+          mode = "airfall";
+        } else mode = "fall";
+      } else if (p.escaped) {
+        mode = kind === "bridge" ? "idle" : "dance";
+      } else if (kind === "bridge") {
+        if (i === bridgeIndex && state.bridgeStep) {
+          const frame = state.bridgeStep;
+          p.g.position.set(frame.x, frame.y, frame.z);
+          jump = frame.jump;
+          mode =
+            frame.ready || frame.escaped
+              ? "idle"
+              : jump < 0.94
+                ? "jump"
+                : "land";
+        } else if (i > bridgeIndex) {
+          const [x, z] = bridgeQueue(i - bridgeIndex);
+          const gap = z - p.g.position.z;
+          p.g.position.z += Math.min(Math.max(gap, 0), dt * 2.1);
+          mode = gap > 0.035 ? "walk" : "idle";
+          speed = gap > 0.035 ? 1 : 0;
         }
+      } else if (kind === "rope") {
+        const team = Math.sign(p.baseX);
+        const drop =
+          team === ropeSide ? T.MathUtils.smoothstep(state.ropeAge, 8, 10) : 0;
+        const hanging = drop > 0.96;
+        p.g.position.x = lerp(
+          p.baseX + Math.sin(t * 4 + i * 0.05) * 0.11,
+          team * (2.04 + (i % 2) * 0.09),
+          drop,
+        );
+        p.g.position.y = -drop * (0.18 + (i % 8) * 0.82);
+        p.g.position.z = lerp(p.baseZ, -6, drop);
+        p.shadow.visible = !hanging;
+        mode = hanging ? "hang" : "rope";
+      } else if (kind === "run") {
+        if (i === 0) p.travel = progress;
+        else if (!red && !state.waitingStart)
+          p.travel = Math.min(1, p.travel + dt * (0.06 + 0.012 * Math.sin(i)));
+        p.g.position.z = lerp(p.baseZ, -16.7, p.travel);
+        speed =
+          (i === 0 ? holding : !red) && !state.waitingStart && p.travel < 1
+            ? 1
+            : 0;
+        mode =
+          p.travel >= 1 ? "dance" : speed ? "run" : red ? "freeze" : "idle";
+      } else if (kind === "sugar") {
+        mode = p.target
+          ? i % 2
+            ? "sad"
+            : "cry"
+          : p.cleared
+            ? "dance"
+            : "sugar";
+      } else if (kind === "light") {
+        mode = moveOnLight(p, state, dt);
+        speed = mode === "run" ? 1 : 0;
+        if (p.escaped) this.target(p, false);
+      } else if (kind === "bonus" || kind === "hard") {
+        speed = !state.waitingStart ? 1 : 0;
+        if (speed) p.travel += dt;
+        const gait = p.travel,
+          rate = kind === "hard" ? 0.56 : 0.55 + (i % 5) * 0.04;
+        const angle = gait * rate + i;
+        if (kind === "hard") {
+          const pace = 0.58 + (i % 3) * 0.04;
+          p.g.position.x = p.baseX - gait * pace;
+          p.g.position.z = p.baseZ + Math.sin(angle) * 0.5;
+          p.g.rotation.y = -Math.PI / 2;
+          if (p.g.position.x <= finishLineX(kind, p.g.position.z)) {
+            p.escaped = true;
+            this.target(p, false);
+          }
+        } else {
+          p.g.position.x = p.baseX + 1.28 * (Math.sin(angle) - Math.sin(i));
+          p.g.position.z = p.baseZ + 0.76 * (Math.cos(angle) - Math.cos(i));
+          if (speed)
+            p.g.rotation.y = Math.atan2(
+              1.28 * Math.cos(angle),
+              -0.76 * Math.sin(angle),
+            );
+        }
+        mode = speed
+          ? kind === "light"
+            ? "walk"
+            : "run"
+          : red
+            ? "freeze"
+            : "idle";
+      } else if (kind === "tutorial") {
+        mode = ["walk", "idle", "kneel"][i % 3];
+        if (mode === "walk") speed = 0.38;
       }
-      const phase = t * (kind === "run" ? 10 : 5) + p.phase,
-        swing = Math.sin(phase) * walk;
-      p.legs[0].rotation.x = swing * 0.69 + 0.052 * Math.sin(p.phase);
-      p.legs[1].rotation.x = -swing * 0.69 - 0.048 * Math.sin(p.phase);
-      const armLift = kind === "rope" ? 0.97 : kind === "sugar" ? 0.6 : 0.07;
-      p.arms[0].rotation.x = -swing * 0.58 - armLift;
-      p.arms[1].rotation.x = swing * 0.58 - armLift;
-      for (let j = 0; j < 2; j++) {
-        const side = j === 0 ? 1 : -1;
-        p.knees[j].rotation.x =
-          0.065 + walk * Math.max(0, -side * Math.sin(phase)) * 0.83;
-        p.elbows[j].rotation.x =
-          -0.16 - walk * (0.3 + side * Math.cos(phase) * 0.22);
-      }
-      p.body.rotation.y = swing * 0.065 + 0.039 * Math.sin(p.phase);
-      p.body.rotation.x = -walk * 0.06;
-      p.body.position.y =
-        Math.sin(phase * 2) * 0.014 * walk + Math.sin(t * 1.8 + i) * 0.005;
+      updateRunnerPose(p, {
+        dt,
+        time: p.motionTime,
+        rate: kind === "light" ? p.proLevel : p.motionRate,
+        variant: p.stopVariant || 0,
+        mode,
+        speed,
+        phase: p.phase,
+        jump,
+        fall: p.fall,
+        side,
+      });
       p.shadow.position.x = p.g.position.x;
       p.shadow.position.z = p.g.position.z;
     });
     if (kind === "rope") {
-      this.ropeDrop = Math.max(0, this.ropeDrop - dt);
+      const drop = T.MathUtils.smoothstep(state.ropeAge, 8, 10);
+      const cut = this.ropeDrop > 0;
       this.ropeEnds.forEach((part, i) => {
         const side = i ? 1 : -1;
-        const sag =
-          side === this.fallingSide
-            ? Math.sin((Math.PI * this.ropeDrop) / 0.8)
-            : 0;
-        part.rotation.z = side * sag * 0.21;
-        part.position.y = 1.01 - sag * 0.32;
+        part.scale.x = side === ropeSide ? Math.max(0.02, 1 - drop) : 1;
+        part.position.y = 1.02 + Math.sin(t * 4) * 0.04;
       });
-      this.knot.position.set(ropeSide * 1.83 + Math.sin(t * 3) * 0.1, 1.01, -6);
-      this.knot.scale.setScalar(1 + 0.12 * Math.sin(t * 4));
+      this.knot.position.set(ropeSide * 2.04, 1.02, -6);
+      this.knot.visible = state.ropeAge >= 10 && !cut;
+      this.hangingRope.position.copy(this.knot.position);
+      this.hangingRope.scale.y = drop;
+      this.hangingRope.visible = drop > 0 && !cut;
     }
-    if (kind === "run") {
+    if (state.cinematic) this.kick = Math.max(0, this.kick - dt * 3);
+    if (this.shoulder)
+      updateGuardPose(this.shoulder, {
+        dt,
+        time: t,
+        aim: holding || state.cinematic ? 1 : this.aim,
+        pitch: this.pitch,
+        recoil: this.kick,
+        reload: state.reloading
+          ? 1 - state.reloading / state.reloadDuration
+          : 0,
+      });
+    for (const g of this.sentries)
+      updateGuardPose(g, { dt, time: t, aim: 1, recoil: 0, reload: 0 });
+    this.aimLines.forEach(({ person, line }, i) => {
+      line.visible = person.target && !person.dead;
+      if (!this.sentries.length) {
+        line.visible = false;
+        return;
+      }
+      if (!line.visible) return;
+      const source =
+        this.sentries[i % this.sentries.length].userData.anchors.muzzle;
+      source.getWorldPosition(v);
+      person.anchors.chest.getWorldPosition(temp);
+      line.position.copy(v).lerp(temp, 0.5);
+      temp.sub(v);
+      line.scale.y = temp.length();
+      line.quaternion.setFromUnitVectors(
+        T.Object3D.DEFAULT_UP,
+        temp.normalize(),
+      );
+    });
+    if (state.cinematic) {
+      if (this.shoulder) this.shoulder.visible = true;
+      this.shotView.pose(this.cam, state.cinematic.progress);
+    } else if (kind === "trace") {
+      this.cam.position.set(0, 3.1, -5.8);
+      this.cam.lookAt(0, 0, -5.84);
+      this.cam.fov = 48;
+      this.cam.updateProjectionMatrix();
+    } else if (kind === "run") {
       const z = this.people[0].g.position.z;
       this.cam.position.set(0, 2.76, z + 4.1);
       this.cam.lookAt(0, 1.55, z - 3.2);
       this.cam.fov = 53;
       this.cam.updateProjectionMatrix();
     } else {
-      this.pose(dt, holding);
+      this.pose(dt, holding && kind !== "bonus");
     }
     for (let i = this.fx.length - 1; i >= 0; i--) {
       const f = this.fx[i];
       f.t += dt;
-      f.vy -= 9.8 * dt;
+      if (f.flash) f.m.scale.multiplyScalar(Math.exp(-dt * 16));
+      else f.vy -= 9.8 * dt;
       f.m.position.x += f.vx * dt;
       f.m.position.y += f.vy * dt;
       f.m.position.z += f.vz * dt;
-      f.m.rotation.x += dt * 3.2;
-      if (f.t > 1.45) {
+      f.m.rotation.x += dt * f.spin;
+      f.m.rotation.z += dt * f.roll;
+      if (f.t > f.life) {
         this.env.remove(f.m);
         this.fx.splice(i, 1);
       }

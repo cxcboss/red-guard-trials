@@ -21,8 +21,15 @@ body,
   overflow: hidden;
   background: #25343c;
 }
+body {
+  background: #11191d;
+}
 #stage {
   position: fixed;
+  width: min(100%, 64vh);
+  width: min(100%, 64dvh);
+  margin-inline: auto;
+  container-type: inline-size;
   inset: 0;
   color: var(--paper);
   user-select: none;
@@ -581,7 +588,7 @@ input[type="range"] {
   padding: 10px;
   border-radius: 8px;
 }
-@media (max-aspect-ratio: 87/100) {
+@container (min-width: 1px) {
   .shade {
     background:
       linear-gradient(90deg, #101f29b5, transparent 77%),
@@ -607,7 +614,7 @@ input[type="range"] {
     letter-spacing: 0.06em;
   }
   h1 {
-    font-size: clamp(57px, min(16vw, 10vh), 90px);
+    font-size: clamp(57px, min(16cqw, 10vh), 90px);
     margin: 0.23em 0 0.32em;
   }
   .current {
@@ -704,4 +711,16 @@ input[type="range"] {
   #sheet {
     max-height: 93dvh;
   }
+}
+
+@media (min-aspect-ratio: 1/1) {
+  #stage {
+    width: 56.25vh;
+    width: 56.25dvh;
+  }
+}
+#guide:has(#goal:empty):has(#instruction:empty),
+#round-label:empty,
+#ammo:empty {
+  display: none;
 }

@@ -1,6 +1,15 @@
 import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
+import { dollHand, dollPortrait } from "./characters/mesh.js";
+export { suits, makeCharacterOutline } from "./characters/mesh.js";
+export {
+  guard,
+  runner,
+  updateGuardPose,
+  updateRunnerPose,
+} from "./characters/motion.js";
+
 const mats = new Map(),
   geos = new Map();
 export function material(color) {
@@ -122,6 +131,7 @@ export function bake(g) {
       o.material.isMeshStandardMaterial &&
       !o.material.map &&
       !o.material.transparent;
+    if (std) flat.deleteAttribute("uv");
     const key = std ? "paint" : o.material;
     if (std && !flat.attributes.color) {
       const col = o.material.color,
@@ -153,7 +163,8 @@ export function bake(g) {
 }
 export function disposeBaked(g) {
   g.traverse((o) => {
-    if (o.userData.baked) o.geometry.dispose();
+    if (o.userData.baked || o.userData.disposeOwnGeometry) o.geometry.dispose();
+    if (o.userData.ownsSkeleton) o.skeleton.dispose();
   });
 }
 export function floorShadow(p, x, y, z, w, d, night = false) {
@@ -192,73 +203,9 @@ export function floorShadow(p, x, y, z, w, d, night = false) {
   m.rotation.x = -Math.PI / 2;
   return m;
 }
-export const suits = ["#f50768", "#513e85", "#2d7082"];
-function maskMaterial() {
-  if (mats.has("meshmask")) return mats.get("meshmask");
-  const cv = document.createElement("canvas");
-  cv.width = 512;
-  cv.height = 256;
-  const ctx = cv.getContext("2d");
-  ctx.fillStyle = "#292c30";
-  ctx.fillRect(0, 0, 512, 256);
-  for (let y = 0; y < 256; y += 6)
-    for (let x = 0; x < 512; x += 6) {
-      ctx.fillStyle = "#0d1016";
-      ctx.fillRect(x + (y % 12 ? 2 : 0), y, 3, 3);
-    }
-  const tex = new T.CanvasTexture(cv);
-  tex.colorSpace = T.SRGBColorSpace;
-  const m = new T.MeshStandardMaterial({
-    map: tex,
-    roughness: 0.57,
-    metalness: 0.17,
-  });
-  mats.set("meshmask", m);
-  return m;
-}
-function prop(p, aiming) {
-  const g = group(p, 0.014, 1.04, 0.235);
-  g.rotation.set(0.11, -0.45, -0.51);
-  if (aiming) {
-    g.position.set(-0.146, 1.2, 0.306);
-    g.scale.x = 0.82;
-    g.rotation.set(0.93, -1.64, 0.02);
-  }
-  const dark = "#222c36",
-    steel = "#414b55",
-    black = "#151c24";
-  box(g, -0.15, 0, 0, 0.43, 0.12, 0.105, dark);
-  box(g, -0.47, -0.014, 0, 0.27, 0.09, 0.095, steel);
-  box(g, -0.62, -0.02, 0, 0.045, 0.13, 0.11, black);
-  box(g, 0.14, 0.008, 0, 0.23, 0.085, 0.09, black);
-  tube(g, [0.24, 0.01, 0], [0.56, 0.01, 0], 0.025, steel);
-  tube(g, [0.51, 0.01, 0], [0.67, 0.01, 0], 0.039, black);
-  for (let i = 0; i < 6; i++)
-    box(g, 0.025 + i * 0.035, 0.044, 0.04, 0.016, 0.03, 0.015, steel);
-  box(g, -0.11, -0.1, 0, 0.1, 0.14, 0.074, "#27313a").rotation.z = 0.14;
-  box(g, -0.27, -0.08, 0, 0.064, 0.12, 0.075, black).rotation.z = -0.26;
-  tube(g, [-0.29, 0.13, 0], [0.012, 0.13, 0], 0.041, black);
-  tube(g, [-0.02, 0.13, 0], [0.06, 0.13, 0], 0.052, steel);
-  box(g, -0.15, 0.08, 0, 0.12, 0.055, 0.04, dark);
-  return g;
-}
 // Cross sections run from ankle to hip, wrist to shoulder, or chin to crown.
 // Sweeping a continuous surface through the joint keeps the silhouette intact when it bends.
-function garment(
-  p,
-  rows,
-  color,
-  { segments = 24, folds = 0, stripe = false, power = 1, creases = [] } = {},
-) {
-  if (creases.length) {
-    // A finer vertical profile resolves the fabric bunching above the belt.
-    rows = rows.flatMap((row, j) => {
-      if (j === rows.length - 1) return [row];
-      return [0, 0.25, 0.5, 0.75].map((t) =>
-        row.map((v, k) => T.MathUtils.lerp(v, rows[j + 1][k], t)),
-      );
-    });
-  }
+function garment(p, rows, color, { segments = 24, folds = 0, power = 1 } = {}) {
   const pos = [],
     uv = [],
     indices = [],
@@ -289,27 +236,10 @@ function garment(
       pt.set(x, y, z)
         .addScaledVector(right, rx * flare(sn) * tuck)
         .addScaledVector(front, rz * flare(cs) * tuck);
-      let depth = 0;
-      if (cs < 0) {
-        for (const [height, slope, length, amplitude] of creases) {
-          const across = (pt.y - height - slope * pt.x) / 0.026;
-          depth +=
-            amplitude *
-            Math.exp(-across * across - (pt.x / length) ** 2) *
-            cs *
-            cs;
-        }
-        pt.z += depth;
-      }
       pos.push(pt.x, pt.y, pt.z);
       uv.push(i / segments, j / (rows.length - 1));
-      const stripeHere =
-        stripe &&
-        (i === Math.round(segments / 4) ||
-          i === Math.round((3 * segments) / 4));
-      const paint = stripeHere ? TRACK_STRIPE : base;
-      const shade = 1 + 2.4 * (tuck - 1) - depth * 4;
-      colors.push(paint.r * shade, paint.g * shade, paint.b * shade);
+      const shade = 1 + 2.4 * (tuck - 1);
+      colors.push(base.r * shade, base.g * shade, base.b * shade);
       if (j < rows.length - 1) {
         const a0 = j * segments + i,
           b0 = j * segments + ((i + 1) % segments);
@@ -336,7 +266,6 @@ const TAILORED = new T.MeshStandardMaterial({
   vertexColors: true,
   roughness: 0.9,
 });
-const TRACK_STRIPE = new T.Color("#e7e6d5");
 const profile = (p, x, z, rows, c, opts) =>
   garment(
     p,
@@ -350,7 +279,7 @@ function cutLine(p, points, r, color) {
 }
 function boot(p, x, z, s = 1, dark = true) {
   const shoe = group(p, x, 0, z);
-  shoe.scale.setScalar(s);
+  shoe.scale.set(s, s * 0.68, s);
   const upper = dark ? "#24222c" : "#e9e8db",
     sole = dark ? "#14151d" : "#bcc4bd";
   profile(
@@ -393,561 +322,10 @@ function boot(p, x, z, s = 1, dark = true) {
       dark ? "#40404a" : "#c6ccc7",
     );
 }
-function uniformArm(parent, side, hand, yShoulder, coat, aiming) {
-  const shoulder = new T.Vector3(side * 0.213, yShoulder, -0.015),
-    elbow = new T.Vector3(
-      side * (aiming ? 0.307 : 0.276),
-      yShoulder - 0.278,
-      aiming ? 0.07 : 0.084,
-    );
-  const wrist = hand.clone().lerp(elbow, 0.14);
-  const a = (u, r, d) => [...wrist.clone().lerp(elbow, u).toArray(), r, d];
-  const b = (u, r, d) => [...elbow.clone().lerp(shoulder, u).toArray(), r, d];
-  garment(
-    parent,
-    [
-      a(0, 0.052, 0.052),
-      a(0.08, 0.063, 0.057),
-      a(0.14, 0.06, 0.055),
-      a(0.25, 0.074, 0.068),
-      a(0.54, 0.078, 0.08),
-      a(0.72, 0.073, 0.081),
-      a(0.89, 0.085, 0.081),
-      b(0, 0.078, 0.074),
-      b(0.16, 0.09, 0.083),
-      b(0.28, 0.081, 0.087),
-      b(0.58, 0.098, 0.095),
-      b(0.84, 0.094, 0.097),
-      b(1, 0.091, 0.096),
-      [side * 0.194, yShoulder + 0.018, -0.017, 0.082, 0.086],
-      [side * 0.153, yShoulder + 0.033, -0.019, 0.057, 0.066],
-      [side * 0.092, yShoulder + 0.038, -0.021, 0.015, 0.023],
-    ],
-    coat,
-    { folds: 0.065 },
-  );
-  const glove = group(parent, ...hand.toArray());
-  glove.rotation.z = side * 0.26;
-  ball(glove, 0, 0, 0, 0.061, 0.07, 0.061, "#25202a", 18);
-  for (let i = 0; i < 4; i++)
-    ball(
-      glove,
-      (i - 1.5) * 0.021,
-      -0.032,
-      0.041,
-      0.017,
-      0.031,
-      0.021,
-      "#302a33",
-      12,
-    );
-  ball(glove, -side * 0.043, 0.018, 0.039, 0.027, 0.045, 0.026, "#322a32", 12);
-}
-export function guard(parent, skin = 0, mark = 0, aiming = false) {
-  const g = group(parent),
-    coat = suits[skin] || suits[0],
-    trim = ["#a5144d", "#40325c", "#215a65"][skin] || "#a5144d",
-    belt = "#28232d";
-  for (const s of [-1, 1]) {
-    const x = s * 0.12;
-    boot(g, x, 0.007, 1.06);
-    profile(
-      g,
-      x,
-      -0.015,
-      [
-        [0.138, 0.06, 0.062],
-        [0.163, 0.073, 0.071],
-        [0.185, 0.081, 0.077, -s * 0.005, 0.004],
-        [0.209, 0.076, 0.07],
-        [0.235, 0.089, 0.084, s * 0.006, -0.003],
-        [0.28, 0.077, 0.089],
-        [0.36, 0.087, 0.096, -s * 0.003, -0.008],
-        [0.43, 0.089, 0.105, -s * 0.006, 0.004],
-        [0.474, 0.082, 0.091, 0, 0.013],
-        [0.5, 0.095, 0.108, -s * 0.002, 0.02],
-        [0.529, 0.088, 0.1],
-        [0.569, 0.111, 0.109, -s * 0.001, 0.01],
-        [0.687, 0.112, 0.12, -s * 0.01, 0.005],
-        [0.805, 0.121, 0.125, -s * 0.012, 0.009],
-        [0.925, 0.118, 0.128, -s * 0.025],
-        [1.015, 0.096, 0.119, -s * 0.032],
-      ],
-      coat,
-      { folds: 0.063 },
-    );
-    strap(
-      g,
-      [s * 0.211, 0.764, 0.034],
-      [s * 0.199, 0.63, 0.05],
-      0.032,
-      0.013,
-      trim,
-    );
-  }
-  profile(
-    g,
-    0,
-    0,
-    [
-      [0.845, 0.14, 0.108],
-      [0.9, 0.192, 0.137],
-      [0.99, 0.207, 0.143],
-      [1.047, 0.184, 0.13],
-      [1.087, 0.166, 0.121],
-      [1.132, 0.177, 0.135],
-      [1.18, 0.18, 0.144],
-      [1.27, 0.2, 0.149, 0, -0.006],
-      [1.34, 0.215, 0.153, 0, -0.011],
-      [1.43, 0.221, 0.143, 0, -0.018],
-      [1.51, 0.222, 0.129, 0, -0.021],
-      [1.552, 0.192, 0.115, 0, -0.024],
-      [1.595, 0.104, 0.086, 0, -0.027],
-      [1.612, 0.079, 0.068, 0, -0.027],
-    ],
-    coat,
-    {
-      folds: 0.015,
-      power: 0.91,
-      segments: 36,
-      creases: [
-        [1.204, -0.17, 0.18, 0.022],
-        [1.31, 0.31, 0.18, 0.019],
-        [1.425, -0.24, 0.21, 0.014],
-      ],
-    },
-  );
-  profile(
-    g,
-    0,
-    -0.002,
-    [
-      [1.038, 0.183, 0.133],
-      [1.046, 0.192, 0.138],
-      [1.091, 0.182, 0.135],
-      [1.1, 0.174, 0.128],
-    ],
-    belt,
-    { power: 0.89 },
-  );
-  box(g, 0, 1.069, 0.137, 0.065, 0.043, 0.015, "#5d525a");
-  box(g, 0, 1.068, 0.146, 0.045, 0.028, 0.01, belt);
-  cutLine(
-    g,
-    [
-      [0, 1.102, 0.132],
-      [0, 1.18, 0.151],
-      [0, 1.3, 0.149],
-      [0, 1.4, 0.141],
-      [0, 1.49, 0.123],
-      [0, 1.57, 0.081],
-    ],
-    0.005,
-    "#5e253e",
-  );
-  for (const s of [-1, 1]) {
-    cutLine(
-      g,
-      [
-        [s * 0.145, 1.238, 0.104],
-        [s * 0.094, 1.16, 0.126],
-      ],
-      0.006,
-      trim,
-    );
-    cutLine(
-      g,
-      [
-        [s * 0.092, 1.411, 0.131],
-        [s * 0.171, 1.426, 0.087],
-      ],
-      0.0055,
-      trim,
-    );
-    cutLine(
-      g,
-      [
-        [s * 0.139, 1.534, 0.082],
-        [s * 0.178, 1.504, 0.067],
-        [s * 0.218, 1.475, 0.032],
-      ],
-      0.005,
-      trim,
-    );
-  }
-  // A tapered neck and a deep fabric opening leave room between hood and shoulders.
-  profile(
-    g,
-    0,
-    -0.02,
-    [
-      [1.51, 0.101, 0.083],
-      [1.55, 0.115, 0.101],
-      [1.59, 0.097, 0.085],
-      [1.635, 0.092, 0.078],
-    ],
-    trim,
-    { folds: 0.036 },
-  );
-  profile(
-    g,
-    0,
-    -0.027,
-    [
-      [1.555, 0.089, 0.081],
-      [1.574, 0.114, 0.097],
-      [1.595, 0.14, 0.124, 0, -0.014],
-      [1.622, 0.121, 0.115, 0, -0.009],
-      [1.654, 0.129, 0.129],
-      [1.702, 0.142, 0.15],
-      [1.784, 0.148, 0.159],
-      [1.855, 0.142, 0.151],
-      [1.914, 0.125, 0.136],
-      [1.961, 0.088, 0.105],
-      [1.983, 0.05, 0.066],
-      [1.996, 0.009, 0.014],
-    ],
-    coat,
-    { folds: 0.028, segments: 32 },
-  );
-  const plate = group(g, 0, 1.784, 0.072);
-  plate.rotation.x = -0.052;
-  ball(plate, 0, 0.002, 0.016, 0.122, 0.17, 0.087, trim, 32);
-  ball(plate, 0, 0, 0.03, 0.115, 0.156, 0.088, maskMaterial(), 32);
-  cutLine(
-    plate,
-    [
-      [-0.106, -0.015, 0.062],
-      [-0.065, -0.032, 0.101],
-      [0, -0.039, 0.115],
-      [0.065, -0.032, 0.101],
-      [0.106, -0.015, 0.062],
-    ],
-    0.004,
-    "#16151b",
-  );
-  if (mark === 0)
-    cutLine(
-      plate,
-      [
-        [0, 0.102, 0.105],
-        [-0.05, 0.015, 0.116],
-        [0.05, 0.015, 0.116],
-        [0, 0.102, 0.105],
-      ],
-      0.0058,
-      glow("#eee9df"),
-    );
-  else if (mark === 1)
-    hoop(plate, 0, 0.05, 0.115, 0.041, 0.0055, glow("#eee9df"));
-  else
-    cutLine(
-      plate,
-      [
-        [-0.04, 0.09, 0.108],
-        [0.04, 0.09, 0.108],
-        [0.04, 0.012, 0.116],
-        [-0.04, 0.012, 0.116],
-        [-0.04, 0.09, 0.108],
-      ],
-      0.005,
-      glow("#eee9df"),
-    );
-  const gear = prop(g, aiming);
-  const handAt = (x, y, z) =>
-    new T.Vector3(x, y, z)
-      .multiply(gear.scale)
-      .applyEuler(gear.rotation)
-      .add(gear.position);
-  uniformArm(g, -1, handAt(-0.232, -0.062, 0), 1.5, coat, aiming);
-  uniformArm(g, 1, handAt(0.144, -0.045, 0.016), 1.5, coat, aiming);
-  return bake(g);
-}
-const faces = ["#dcaa81", "#bd8c6c", "#e5b188", "#ba8769"],
-  hair = ["#352b27", "#282323", "#49342b"];
-function face(p, x, y, z, skin, cut, longHair) {
-  const head = group(p, x, y, z);
-  profile(
-    head,
-    0,
-    0,
-    [
-      [-0.016, 0.047, 0.06, 0, 0.023],
-      [0.008, 0.07, 0.084, 0, 0.016],
-      [0.038, 0.088, 0.101, 0, 0.011],
-      [0.093, 0.104, 0.108],
-      [0.143, 0.109, 0.106, 0, -0.002],
-      [0.193, 0.1, 0.099, 0, -0.007],
-      [0.222, 0.077, 0.084, 0, -0.01],
-      [0.243, 0.039, 0.052, 0, -0.01],
-      [0.247, 0.009, 0.015, 0, -0.01],
-    ],
-    skin,
-    { segments: 24, power: 0.87 },
-  );
-  for (const s of [-1, 1]) {
-    ball(head, s * 0.105, 0.094, -0.004, 0.02, 0.036, 0.023, skin, 12);
-    ball(head, s * 0.044, 0.124, 0.098, 0.02, 0.0065, 0.006, "#423027", 12);
-    cutLine(
-      head,
-      [
-        [s * 0.025, 0.143, 0.102],
-        [s * 0.054, 0.147, 0.095],
-        [s * 0.068, 0.143, 0.089],
-      ],
-      0.0044,
-      cut,
-    );
-  }
-  profile(
-    head,
-    0,
-    0.101,
-    [
-      [0.065, 0.019, 0.014, 0, 0.009],
-      [0.075, 0.02, 0.023, 0, 0.01],
-      [0.09, 0.013, 0.02],
-      [0.126, 0.01, 0.009],
-    ],
-    skin,
-    { segments: 12 },
-  );
-  cutLine(
-    head,
-    [
-      [-0.025, 0.04, 0.105],
-      [0, 0.037, 0.113],
-      [0.026, 0.041, 0.104],
-    ],
-    0.0028,
-    "#9b6558",
-  );
-  profile(
-    head,
-    0,
-    -0.012,
-    [
-      [0.157, 0.097, 0.094],
-      [0.179, 0.112, 0.109],
-      [0.22, 0.102, 0.103, -0.004, -0.003],
-      [0.247, 0.074, 0.077, -0.008, -0.004],
-      [0.257, 0.028, 0.038, -0.012],
-      [0.258, 0.004, 0.008, -0.013],
-    ],
-    cut,
-    { folds: 0.035 },
-  );
-  for (const s of [-1, 1]) {
-    const lock = ball(
-      head,
-      s * 0.087,
-      0.148,
-      -0.036,
-      0.026,
-      0.065,
-      0.072,
-      cut,
-      16,
-    );
-    lock.rotation.z = -s * 0.13;
-    if (longHair) {
-      const pigtail = ball(
-        head,
-        s * 0.088,
-        0.081,
-        -0.066,
-        0.052,
-        0.117,
-        0.061,
-        cut,
-        16,
-      );
-      pigtail.rotation.z = s * 0.11;
-    }
-  }
-  const fringe = ball(head, -0.03, 0.17, 0.072, 0.076, 0.026, 0.045, cut, 16);
-  fringe.rotation.z = 0.26;
-}
-function bib(parent, number) {
-  const key = "bib" + number;
-  if (!mats.has(key)) {
-    const cv = document.createElement("canvas");
-    cv.width = 96;
-    cv.height = 40;
-    const c = cv.getContext("2d");
-    c.fillStyle = "#e3e7d8";
-    c.fillRect(0, 0, 96, 40);
-    c.fillStyle = "#2c514d";
-    c.font = "bold 34px sans-serif";
-    c.textAlign = "center";
-    c.fillText(String(number).padStart(3, "0"), 48, 32);
-    const tex = new T.CanvasTexture(cv);
-    tex.colorSpace = T.SRGBColorSpace;
-    mats.set(key, new T.MeshBasicMaterial({ map: tex }));
-  }
-  const m = new T.Mesh(
-    geom("bib-plane", () => new T.PlaneGeometry(0.077, 0.034)),
-    mats.get(key),
-  );
-  m.position.set(-0.087, 1.185, 0.108);
-  m.rotation.y = -0.33;
-  parent.add(m);
-}
-export function runner(parent, i = 0, number = 113) {
-  const g = group(parent),
-    body = group(g),
-    skin = faces[i % 4],
-    cut = hair[i % 3],
-    coat = i % 3 === 1 ? "#0d8a88" : "#11968d",
-    female = i % 3 === 1;
-  profile(
-    body,
-    0,
-    0,
-    [
-      [0.715, 0.123, 0.097],
-      [0.766, 0.156, 0.108],
-      [0.805, 0.148, 0.11],
-      [0.845, 0.14, 0.104],
-      [0.875, 0.148, 0.116],
-      [0.96, 0.154, 0.116],
-      [1.06, 0.161, 0.121, 0, -0.009],
-      [1.16, 0.178, 0.122, 0, -0.01],
-      [1.24, 0.178, 0.114, 0, -0.008],
-      [1.282, 0.156, 0.095],
-      [1.31, 0.078, 0.07],
-    ],
-    coat,
-    { folds: 0.038, power: 0.87 },
-  );
-  cutLine(
-    body,
-    [
-      [0, 0.855, 0.111],
-      [0, 1.01, 0.12],
-      [0, 1.17, 0.114],
-      [0, 1.25, 0.112],
-      [0, 1.294, 0.075],
-    ],
-    0.0048,
-    "#d1ddcc",
-  );
-  bib(body, number);
-  for (const s of [-1, 1])
-    cutLine(
-      body,
-      [
-        [s * 0.061, 1.305, 0.046],
-        [s * 0.127, 1.264, 0.069],
-        [s * 0.18, 1.238, 0.041],
-      ],
-      0.012,
-      "#e0e5d6",
-    );
-  profile(
-    body,
-    0,
-    0,
-    [
-      [1.272, 0.067, 0.061],
-      [1.334, 0.059, 0.06],
-      [1.381, 0.062, 0.061],
-    ],
-    skin,
-  );
-  face(body, 0, 1.367, 0.004, skin, cut, female);
-  bake(body);
-  const legs = [],
-    arms = [],
-    knees = [],
-    elbows = [];
-  for (const s of [-1, 1]) {
-    const leg = group(g, s * 0.086, 0.79, 0);
-    profile(
-      leg,
-      0,
-      0,
-      [
-        [-0.39, 0.063, 0.071, 0, 0.015],
-        [-0.34, 0.071, 0.078, 0, 0.018],
-        [-0.25, 0.077, 0.088],
-        [-0.13, 0.088, 0.1],
-        [-0.02, 0.091, 0.107],
-        [0.025, 0.088, 0.09],
-      ],
-      coat,
-      { stripe: true, folds: 0.038 },
-    );
-    bake(leg);
-    const shin = group(leg, 0, -0.35, 0.012);
-    profile(
-      shin,
-      0,
-      0,
-      [
-        [-0.355, 0.043, 0.049],
-        [-0.334, 0.055, 0.059],
-        [-0.313, 0.049, 0.058],
-        [-0.256, 0.051, 0.066],
-        [-0.18, 0.065, 0.071, 0, -0.017],
-        [-0.085, 0.064, 0.074],
-        [-0.035, 0.063, 0.073],
-        [0.02, 0.064, 0.066, 0, 0.002],
-      ],
-      coat,
-      { stripe: true, folds: 0.035 },
-    );
-    const shoe = group(shin, 0, -0.438, 0.021);
-    boot(shoe, 0, 0, 0.8, false);
-    bake(shin);
-    legs.push(leg);
-    knees.push(shin);
-    const arm = group(g, s * 0.165, 1.245, -0.004);
-    profile(
-      arm,
-      0,
-      0,
-      [
-        [-0.249, 0.049, 0.053, s * 0.031],
-        [-0.219, 0.056, 0.065, s * 0.034],
-        [-0.19, 0.057, 0.063, s * 0.031],
-        [-0.115, 0.064, 0.07, s * 0.021],
-        [-0.025, 0.071, 0.075, s * 0.009],
-        [0.032, 0.057, 0.059, -s * 0.001],
-        [0.048, 0.031, 0.04, -s * 0.011],
-      ],
-      coat,
-      { stripe: true, folds: 0.04 },
-    );
-    bake(arm);
-    const fore = group(arm, s * 0.032, -0.218, 0);
-    profile(
-      fore,
-      0,
-      0,
-      [
-        [-0.219, 0.036, 0.037, 0, 0.023],
-        [-0.211, 0.043, 0.042, 0, 0.024],
-        [-0.18, 0.045, 0.046, 0, 0.023],
-        [-0.112, 0.053, 0.056, 0, 0.012],
-        [-0.035, 0.058, 0.061],
-        [0.017, 0.051, 0.054],
-      ],
-      coat,
-      { stripe: true, folds: 0.035 },
-    );
-    ball(fore, 0, -0.253, 0.029, 0.039, 0.059, 0.032, skin, 14);
-    ball(fore, -s * 0.029, -0.242, 0.047, 0.015, 0.03, 0.017, skin, 10);
-    bake(fore);
-    arms.push(arm);
-    elbows.push(fore);
-  }
-  return { g, body, legs, arms, knees, elbows };
-}
 export function doll(p) {
   const g = group(p),
     body = group(g),
-    skin = "#e5b588",
+    skin = "#d8a888",
     shirt = "#edbd47",
     dress = "#d78139";
   for (const side of [-1, 1]) {
@@ -957,9 +335,7 @@ export function doll(p) {
       x,
       0,
       [
-        [0.096, 0.073, 0.076],
-        [0.18, 0.067, 0.064],
-        [0.31, 0.071, 0.068],
+        [0.314, 0.068, 0.065],
         [0.39, 0.083, 0.079],
         [0.47, 0.076, 0.074],
         [0.54, 0.083, 0.086],
@@ -983,8 +359,8 @@ export function doll(p) {
       "#ede6ce",
     );
     boot(body, x, -0.005, 1.02, true);
-    const arm = group(body, side * 0.217, 1.374, 0);
-    arm.rotation.z = side * 0.1;
+    const arm = group(body, side * 0.235, 1.374, 0);
+    arm.rotation.z = side * 0.14;
     profile(
       arm,
       0,
@@ -1000,18 +376,10 @@ export function doll(p) {
       ],
       skin,
     );
-    const hand = ball(
-      arm,
-      side * 0.004,
-      -0.463,
-      0.015,
-      0.05,
-      0.078,
-      0.047,
-      skin,
-    );
-    hand.rotation.x = -0.12;
-    ball(arm, -side * 0.038, -0.45, 0.052, 0.023, 0.044, 0.022, skin);
+    const hand = dollHand(arm, side, skin);
+    hand.position.set(0, -0.414, 0.006);
+    hand.rotation.set(-0.09, side * 0.1, -side * 1.56);
+    hand.scale.setScalar(1.42);
     profile(
       arm,
       0,
@@ -1038,19 +406,20 @@ export function doll(p) {
       [0.75, 0.324, 0.224],
       [0.91, 0.267, 0.192],
       [1.05, 0.194, 0.151],
-      [1.16, 0.164, 0.124],
-      [1.25, 0.185, 0.139],
-      [1.375, 0.204, 0.134],
-      [1.42, 0.145, 0.106],
+      [1.16, 0.174, 0.133],
+      [1.205, 0.176, 0.132],
     ],
     dress,
-    { folds: 0.06, segments: 32 },
+    { folds: 0.08, segments: 48 },
   );
   profile(
     body,
     0,
     0,
     [
+      [1.15, 0.151, 0.11],
+      [1.205, 0.167, 0.124],
+      [1.27, 0.179, 0.133],
       [1.345, 0.184, 0.131],
       [1.416, 0.188, 0.126],
       [1.462, 0.139, 0.102],
@@ -1058,23 +427,72 @@ export function doll(p) {
     ],
     shirt,
   );
+  // Panels follow the rounded bodice. The straps share the same surface across the shoulders.
+  function panel(rows, rim, reverse = false) {
+    const vertex = [],
+      indices = [],
+      steps = 20;
+    rows.forEach(([height, width, depth, curvature], j) => {
+      for (let k = 0; k <= steps; k++) {
+        const u = (k / steps) * 2 - 1;
+        vertex.push(u * width, height, rim * (depth - curvature * u * u));
+        if (j === 0 || k === 0) continue;
+        const d = j * (steps + 1) + k,
+          a = d - steps - 2,
+          b = a + 1,
+          c = d - 1;
+        if (reverse) indices.push(a, c, b, b, c, d);
+        else indices.push(a, b, c, b, d, c);
+      }
+    });
+    const geo = new T.BufferGeometry();
+    geo.setAttribute("position", new T.Float32BufferAttribute(vertex, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    const m = new T.Mesh(geo, material(dress));
+    m.userData.transient = true;
+    body.add(m);
+  }
+  for (const rim of [-1, 1]) {
+    panel(
+      [
+        [1.177, 0.154, 0.142, 0.078],
+        [1.222, 0.143, 0.145, 0.06],
+        [1.275, 0.116, 0.147, 0.035],
+        [1.34, 0.114, 0.145, 0.028],
+        [1.386, 0.123, 0.139, 0.03],
+        [1.402, 0.122, 0.137, 0.03],
+      ],
+      rim,
+      rim < 0,
+    );
+  }
   for (const side of [-1, 1]) {
-    strap(
+    const x = side * 0.102;
+    const strapPoints = [
+      [x, 1.392, 0.115],
+      [x, 1.421, 0.103],
+      [x, 1.447, 0.082],
+      [x, 1.458, 0.044],
+      [x, 1.464, 0.003],
+      [x, 1.454, -0.047],
+      [x, 1.438, -0.078],
+      [x, 1.395, -0.112],
+    ];
+    for (let j = 1; j < strapPoints.length; j++)
+      strap(body, strapPoints[j - 1], strapPoints[j], 0.038, 0.008, dress);
+    const button = ball(
       body,
-      [side * 0.125, 1.32, 0.107],
-      [side * 0.112, 1.459, 0.082],
-      0.043,
-      0.015,
-      dress,
+      side * 0.102,
+      1.391,
+      0.118,
+      0.009,
+      0.009,
+      0.003,
+      "#ad531e",
+      12,
     );
-    strap(
-      body,
-      [side * 0.126, 1.32, -0.104],
-      [side * 0.112, 1.459, -0.076],
-      0.042,
-      0.015,
-      dress,
-    );
+    button.rotation.y = side * 0.22;
   }
   profile(
     body,
@@ -1082,41 +500,56 @@ export function doll(p) {
     0,
     [
       [1.448, 0.065, 0.067],
-      [1.542, 0.072, 0.073],
-      [1.586, 0.082, 0.085],
+      [1.503, 0.058, 0.054],
+      [1.53, 0.046, 0.044],
     ],
     skin,
   );
   bake(body);
-  const head = group(g, 0, 1.518, 0.007);
-  head.scale.set(1.61, 1.66, 1.58);
-  face(head, 0, 0, 0, skin, "#312721", false);
+  const head = group(g, 0, 1.491, 0.012);
+  const portrait = dollPortrait(head);
+  portrait.scale.set(3.3, 3.0, 2.85);
+  portrait.position.set(0, -0.84 * 3, -0.02);
+  const braids = group(head);
   for (const side of [-1, 1]) {
     const tie = ball(
-      head,
-      side * 0.11,
-      0.134,
-      -0.045,
+      braids,
+      side * 0.151,
+      0.269,
+      -0.073,
       0.029,
+      0.024,
       0.032,
-      0.029,
-      "#b46f39",
-      16,
+      "#ba7844",
     );
+    tie.rotation.z = side * 0.31;
     const tail = ball(
-      head,
-      tie.position.x + side * 0.012,
-      0.084,
-      -0.047,
-      0.046,
-      0.067,
-      0.044,
-      "#332924",
-      22,
+      braids,
+      side * 0.177,
+      0.204,
+      -0.09,
+      0.053,
+      0.077,
+      0.056,
+      "#302821",
+      24,
     );
-    tail.rotation.z = side * 0.28;
+    tail.rotation.z = side * 0.34;
+    for (let strand = 0; strand < 4; strand++) {
+      const x = side * (0.155 + strand * 0.009);
+      cutLine(
+        braids,
+        [
+          [x, 0.253, -0.052],
+          [x + side * 0.026, 0.216, -0.043],
+          [x + side * 0.018, 0.159, -0.07],
+        ],
+        0.0018,
+        "#41332c",
+      );
+    }
   }
-  bake(head);
+  bake(braids);
   g.userData.head = head;
   return g;
 }

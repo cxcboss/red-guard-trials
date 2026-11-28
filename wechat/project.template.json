@@ -1,0 +1,13 @@
+{
+  "description": "红衣守卫竖屏小游戏",
+  "projectname": "红衣守卫",
+  "compileType": "game",
+  "miniprogramRoot": "runtime/",
+  "libVersion": "latest",
+  "setting": {
+    "es6": false,
+    "urlCheck": false,
+    "minified": false,
+    "useCompilerPlugins": false
+  }
+}

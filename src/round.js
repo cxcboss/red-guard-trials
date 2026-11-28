@@ -1,8 +1,34 @@
-import { hints } from "./campaign.js";
+import { hints, levelForRun } from "./campaign.js";
+import { SugarTin } from "./sugar-tin.js";
+import { markEscape, prepareStop } from "./light-movement.js";
+import { advanceFlight } from "./shot-camera.js";
+import { makeBridgePlan, bridgeFrame } from "./staging.js";
+
+function writeBrowserHud(id, value) {
+  const el = document.getElementById(id);
+  if (el.textContent !== value) el.textContent = value;
+}
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
 export class Round {
-  constructor(level, world, sound, data, overlay, finish) {
-    Object.assign(this, { level, world, sound, data, overlay, finish });
+  constructor(
+    level,
+    world,
+    sound,
+    data,
+    overlay,
+    finish,
+    writeHud = writeBrowserHud,
+  ) {
+    if (level.type === "hard") level = levelForRun(data, level.id);
+    Object.assign(this, {
+      level,
+      world,
+      sound,
+      data,
+      overlay,
+      finish,
+      writeHud,
+    });
     this.c = overlay.getContext("2d");
     this.elapsed = 0;
     this.time = level.time;
@@ -20,7 +46,30 @@ export class Round {
     this.bridgeAge = 0;
     this.bridgeIndex = 0;
     this.ropeSide = -1;
-    this.focusIndex = 0;
+    this.bridgePlan = level.type === "bridge" ? makeBridgePlan() : null;
+    this.bridgeStep = this.bridgePlan
+      ? bridgeFrame(this.bridgePlan, 0, 0)
+      : null;
+    this.ropeSide = Math.random() < 0.5 ? -1 : 1;
+    this.ropeAge = 0;
+    this.violators = new Set();
+    this.sugarResolved = 0;
+    this.sugarClock = 0;
+    this.lightSpeed = 1;
+    this.greenClock = 50;
+    this.guardSeconds = Math.max(
+      18,
+      35 - 2 * (data.completed[level.id]?.wins || 0),
+    );
+    this.turnDelay = 0;
+    this.lightPhaseIndex = 0;
+    this.autoChoice = 0;
+    this.preparingRed = false;
+    if (level.type === "light") this.time = this.greenClock;
+    this.firstHead = true;
+    this.cinematic = null;
+    this.reloadDuration = 2.08 - data.reload * 0.23;
+    this.pressure = 0;
     this.note = "";
     this.noteTime = 0;
     this.autoAge = 0;
@@ -30,13 +79,26 @@ export class Round {
     this.stepClock = 0;
     this.flash = 0;
     this.mark = 0;
-    this.traceStep = 0;
-    this.scrapes = 0;
-    this.tracing = false;
-    this.path = this.makePath(level.id === 13);
+    this.tin = level.type === "trace" ? new SugarTin() : null;
     this.hitPoint = null;
-    this.waitingStart = true;
+    this.waitingStart = level.type === "tutorial";
     world.setup(level, data.skin);
+    if (level.type === "sugar") {
+      const pool = [...world.people];
+      for (let i = 0; i < Math.floor((world.people.length * 3) / 4); i++) {
+        const [p] = pool.splice(Math.floor(Math.random() * pool.length), 1);
+        p.cookieFails = true;
+        p.cookieDue =
+          0.2 +
+          Math.random() * 0.6 +
+          4 +
+          Math.random() +
+          (6 + Math.random() * 2) * i;
+      }
+      for (const p of pool)
+        p.cookieDue =
+          0.2 + Math.random() * 0.6 + 10 + Math.random() * (level.time - 10);
+    }
     this.targets();
     this.resize();
     this.ui();
@@ -48,34 +110,9 @@ export class Round {
     this.overlay.height = Math.round(h * dpr);
     this.c.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
-  makePath(star) {
-    const path = [],
-      corners = star ? 10 : 3;
-    for (let i = 0; i < corners; i++) {
-      const at = (k) => {
-        const a = -Math.PI / 2 + (k * 2 * Math.PI) / corners,
-          r = star && k % 2 ? 0.51 : 1;
-        return [Math.cos(a) * r, Math.sin(a) * r];
-      };
-      const a = at(i),
-        b = at(i + 1);
-      for (let j = 0; j < 12; j++)
-        path.push([
-          a[0] + ((b[0] - a[0]) * j) / 12,
-          a[1] + ((b[1] - a[1]) * j) / 12,
-        ]);
-    }
-    path.push(path[0]);
-    return path;
-  }
   traceLayout() {
     const { w, h } = this.world;
-    return { x: w * 0.5, y: h * 0.49, r: Math.min(w * 0.31, h * 0.26) };
-  }
-  tracePoint(i) {
-    const { x, y, r } = this.traceLayout(),
-      p = this.path[Math.min(i, this.path.length - 1)];
-    return { x: x + p[0] * r, y: y + p[1] * r };
+    return { x: w * 0.5, y: h * 0.49, r: Math.min(w * 0.255, h * 0.22) };
   }
   speak(s, t = 1.0) {
     this.note = s;
@@ -84,28 +121,48 @@ export class Round {
   targets() {
     const { world: w, level: l } = this;
     for (const [i, p] of w.people.entries()) {
-      let target = false;
-      if (!p.dead) {
-        if (l.type === "tutorial") target = i < 3;
-        else if (l.type === "bridge")
-          target = i === this.bridgeIndex && this.bridgeAge >= 1.08;
-        else if (l.type === "light") target = this.red && i === this.focusIndex;
-        else if (["bonus", "hard", "sugar"].includes(l.type))
-          target = i === this.focusIndex;
-      }
-      w.target(p, target);
+      const kind = l.type;
+      const marked =
+        !p.dead &&
+        !p.escaped &&
+        (["tutorial", "bonus", "hard"].includes(kind) ||
+          (kind === "bridge" &&
+            i === this.bridgeIndex &&
+            this.bridgeStep?.ready) ||
+          (kind === "rope" &&
+            this.ropeAge >= 10 &&
+            Math.sign(p.baseX) === this.ropeSide) ||
+          (kind === "sugar" && this.violators.has(p)) ||
+          (kind === "light" && this.red && this.violators.has(p)));
+      w.target(p, marked);
     }
   }
   active() {
-    if (this.level.type === "rope") return this.world.knot;
+    if (this.level.type === "rope")
+      return this.world.knot.visible ? this.world.knot : null;
     return this.world.people.find((p) => p.target && !p.dead);
   }
-  nextFocus() {
-    const live = this.world.people
-      .map((p, i) => (p.dead ? -1 : i))
-      .filter((i) => i >= 0);
-    this.focusIndex =
-      live[(this.hits * 3 + this.level.id) % Math.max(1, live.length)] ?? 0;
+  chooseViolators(count) {
+    const eligible = this.world.people.filter(
+      (p) => !p.dead && !p.escaped && !p.cleared && !this.violators.has(p),
+    );
+    for (let i = 0; i < count && eligible.length; i++) {
+      const at = Math.floor(Math.random() * eligible.length);
+      const [p] = eligible.splice(at, 1);
+      this.violators.add(p);
+      markEscape(p, this.data.completed[this.level.id]?.wins || 0);
+    }
+    const preset = this.world.people[32];
+    if (
+      this.lightPhaseIndex === 1 &&
+      preset &&
+      !preset.dead &&
+      !preset.escaped &&
+      !this.violators.has(preset)
+    ) {
+      this.violators.add(preset);
+      markEscape(preset, this.data.completed[this.level.id]?.wins || 0);
+    }
     this.targets();
   }
   tag(point, success) {
@@ -121,30 +178,26 @@ export class Round {
     this.sound.play(win ? "win" : "lose");
   }
   press(x, y, inputTime) {
-    if (this.ended || this.ending || this.holding) return;
+    if (this.ended || this.ending || this.cinematic || this.holding) return;
     this.waitingStart = false;
     const kind = this.level.type;
     if (kind === "trace") {
-      const p = this.tracePoint(this.traceStep),
-        r = this.traceLayout().r;
-      if (Math.hypot(x - p.x, y - p.y) > Math.max(18, r * 0.2)) {
-        this.speak("从发光圆点下针");
-        return;
-      }
       this.holding = true;
-      this.tracing = true;
       this.pathPos = { x, y };
+      this.carve(x, y);
       return;
     }
     if (kind === "run") {
       this.holding = true;
       return;
     }
+    if (kind === "light" && (!this.red || !this.violators.size)) return;
     if (this.reloading > 0 || this.cool > 0) return;
     this.holding = true;
     this.holdStart = inputTime;
     this.autoHoldAge = 0;
-    this.sound.play("scope");
+    if (kind === "bonus") this.cool = 0.6;
+    else this.sound.play("scope");
     this.world.beginAim(x, y);
   }
   drag(x, y) {
@@ -158,47 +211,29 @@ export class Round {
     }
   }
   carve(x, y) {
-    if (!this.tracing || this.ending) return;
-    const from = this.pathPos || { x, y },
-      dist = Math.hypot(x - from.x, y - from.y);
-    const steps = Math.max(1, Math.ceil(dist / 5)),
-      r = this.traceLayout().r;
-    for (let j = 1; j <= steps; j++) {
-      const xx = from.x + ((x - from.x) * j) / steps,
-        yy = from.y + ((y - from.y) * j) / steps;
-      const idx = this.traceStep,
-        next = this.tracePoint(idx + 1),
-        cur = this.tracePoint(idx);
-      if (Math.hypot(xx - next.x, yy - next.y) < Math.max(9, r * 0.08)) {
-        this.traceStep++;
-        if (this.traceStep % 4 === 0) this.sound.play("scratch");
-        if (this.traceStep >= this.path.length - 1) {
-          this.hits = 1;
-          this.progress = 1;
-          this.end(true, "糖饼完整脱模");
-          break;
-        }
-      } else if (Math.hypot(xx - cur.x, yy - cur.y) > Math.max(20, r * 0.22)) {
-        this.scrapes++;
-        this.cancel();
-        this.sound.play("scratch");
-        if (this.scrapes >= 3) this.end(false, "糖饼裂开了");
-        else this.speak("偏离刻痕，回到亮点继续");
-        break;
-      }
+    const point = { x, y };
+    const added = this.tin.scratch(
+      this.pathPos || point,
+      point,
+      this.traceLayout(),
+      this.elapsed,
+    );
+    if (added) this.sound.play("scratch");
+    this.pathPos = point;
+    this.progress = this.tin.count / 25;
+    if (this.tin.complete) {
+      this.hits = 1;
+      this.end(true, "糖饼完整脱模");
     }
-    this.progress = this.traceStep / (this.path.length - 1);
-    this.pathPos = { x, y };
   }
   cancel() {
     this.holding = false;
-    this.tracing = false;
     this.pathPos = null;
     this.autoAge = 0;
   }
   release(inputTime) {
     if (!this.holding || this.ending) return;
-    if (["run", "trace"].includes(this.level.type)) {
+    if (["run", "trace", "bonus"].includes(this.level.type)) {
       this.cancel();
       return;
     }
@@ -210,96 +245,138 @@ export class Round {
     this.cancel();
   }
   fire() {
+    if (
+      this.cinematic ||
+      this.ended ||
+      this.ending ||
+      this.reloading ||
+      this.cool ||
+      this.ammo <= 0
+    )
+      return;
     const w = this.world,
-      l = this.level;
-
-    const cross = w.cross();
+      cross = w.cross();
+    const contact = w.contact(cross, this);
     this.shots++;
-    this.ammo--;
-    this.sound.play("shot");
-    this.flash = 0.13;
-    this.cool = 0.48;
+    if (this.level.type !== "bonus") this.ammo--;
+    this.sound.play(this.level.type === "bonus" ? "rapid" : "shot");
+    this.flash = 0.1;
+    this.cool = this.level.type === "bonus" ? 0.1 : 0.48;
     w.kick = 1;
-    if (this.data.settings.vibrate && navigator.vibrate) navigator.vibrate(24);
-    let target = null,
-      wrong = false,
-      precise = false;
-    if (l.type === "rope") {
-      const q = w.project(w.locate(w.knot)),
-        size = Math.max(14, w.h * (0.012 + 0.021 * w.aim));
-      if (Math.hypot(cross.x - q.x, cross.y - q.y) < size) target = w.knot;
-    } else {
-      const hits = [];
-      for (const p of w.people) {
-        if (p.dead) continue;
-        const q = w.screen(p),
-          wide = Math.max(8, q.height * 0.214),
-          horizontal = (cross.x - q.x) / wide;
-        if (
-          q.visible &&
-          Math.abs(horizontal) < 1 &&
-          cross.y >= q.top - q.height * 0.03 &&
-          cross.y <= q.feet + 3
-        )
-          hits.push({
-            p,
-            d:
-              Math.abs(horizontal) + (Math.abs(cross.y - q.y) / q.height) * 0.2,
-            depth: p.g.position.distanceTo(w.eye),
-            precise: cross.y < q.top + q.height * 0.23,
-          });
-      }
-      hits.sort((a, b) => a.depth - b.depth || a.d - b.d);
-      if (hits.length) {
-        target = hits[0].p.target ? hits[0].p : null;
-        wrong = !target;
-        precise = hits[0].precise;
-      }
+    w.fireEffect();
+    if (this.data.settings.vibrate && typeof navigator !== "undefined")
+      navigator.vibrate?.(24);
+    if (
+      this.firstHead &&
+      contact?.zone === "head" &&
+      !["hard", "bonus"].includes(this.level.type)
+    ) {
+      this.firstHead = false;
+      this.cinematic = { contact, cross, progress: 0 };
+      w.shotView.begin(w.muzzle(), contact.point);
+      this.sound.play("flight");
+      this.cancel();
+      return;
     }
-    if (target) {
-      this.hits++;
+    this.resolveShot(contact, cross);
+  }
+  drop(p, air = false) {
+    p.dead = true;
+    p.dropped = air;
+    p.dropY = p.g.position.y;
+    this.world.target(p, false);
+    this.violators.delete(p);
+  }
+  nextBridge() {
+    this.bridgeIndex++;
+    this.bridgeAge = 0;
+    this.time = this.level.time;
+    this.bridgeStep =
+      this.bridgeIndex < this.world.people.length
+        ? bridgeFrame(this.bridgePlan, this.bridgeIndex, 0)
+        : null;
+    this.targets();
+  }
+  resolveShot(contact, cross) {
+    const w = this.world,
+      kind = this.level.type,
+      person = contact?.person;
+    if (contact?.zone === "glass") {
+      const tile = w.tiles[contact.tile];
+      tile.visible = false;
+      w.shatter(
+        tile.position.x,
+        tile.position.y,
+        tile.position.z,
+        contact.point,
+      );
+      this.sound.play("glass");
+      const occupant = w.people.find(
+        (p) =>
+          !p.dead &&
+          !p.escaped &&
+          Math.abs(p.g.position.x - tile.position.x) < 1.07 &&
+          Math.abs(p.g.position.z - tile.position.z) < 1.18 &&
+          p.g.position.y < 0.42,
+      );
+      if (occupant) this.drop(occupant, true);
+      if (!this.bridgeStep?.ready || contact.tile !== this.bridgeStep.tile) {
+        this.errors++;
+        this.end(false, "击碎了安全玻璃");
+      } else {
+        this.hits++;
+        this.tag(cross, true);
+        this.speak("玻璃碎裂");
+        this.nextBridge();
+      }
+    } else if (contact?.zone === "rope") {
+      for (const p of w.people)
+        if (!p.dead && Math.sign(p.baseX) === this.ropeSide) this.drop(p, true);
+      w.ropeDrop = 1;
+      this.hits = 1;
+      this.sound.play("rope");
+      this.end(true, "绳索已断");
+    } else if (person && person.target) {
+      this.drop(person, kind === "rope");
       this.sound.play("hit");
       this.tag(cross, true);
-      if (l.type === "rope") {
-        const side = this.ropeSide;
-        this.ropeSide = -side;
-        w.fallingSide = side;
-        w.ropeDrop = 0.8;
-        const p = w.people.find((p) => !p.dead && Math.sign(p.baseX) === side);
-        if (p) p.dead = true;
-        this.speak("绳结已断");
-        this.sound.play("scratch");
+      this.speak(
+        contact.zone === "head"
+          ? "爆头 · 选手 " + person.id + " 已淘汰"
+          : "选手 " + person.id + " 已淘汰",
+      );
+      if (kind === "rope") {
+        if (
+          !w.people.some((p) => !p.dead && Math.sign(p.baseX) === this.ropeSide)
+        ) {
+          this.hits = 1;
+          this.end(true, "落败一队已淘汰");
+        }
       } else {
-        target.dead = true;
-        w.target(target, false);
-        this.speak(
-          (precise ? "精准命中 · " : "") + "选手 " + target.id + " 已淘汰",
-        );
-        if (l.type === "bridge") {
-          const tile =
-            w.tiles[(13 - this.bridgeIndex) * 2 + (this.bridgeIndex % 2)];
-          if (tile) {
-            tile.visible = false;
-            w.shatter(tile.position.x, tile.position.y, tile.position.z);
-          }
-          this.sound.play("glass");
-          this.bridgeIndex++;
-          this.bridgeAge = 0;
-          this.time = l.time;
-        } else this.nextFocus();
+        this.hits++;
+        if (kind === "bridge") this.nextBridge();
+        if (
+          kind === "sugar" &&
+          (this.sugarCleanup || this.sugarResolved >= w.people.length) &&
+          !this.violators.size
+        )
+          this.end(true, "糖饼判定完成");
+        if (
+          ["tutorial", "bonus", "hard"].includes(kind) &&
+          this.hits >= this.level.goal
+        )
+          this.end(true, "任务完成");
       }
-      if (this.hits >= l.goal) this.end(true, "任务完成");
     } else {
       this.tag(cross, false);
-      if (wrong) {
+      if (person) {
         this.errors++;
-        this.speak("误击 · 认准红色标记");
-        if (l.type === "hard" || this.errors >= 3)
-          this.end(false, "误击次数已达上限");
-      } else this.speak("未命中", 0.65);
+        this.drop(person);
+        this.end(false, "误击了没有红色编号的选手");
+      } else this.speak("未命中", 0.6);
     }
-    if (this.ammo <= 0 && !this.ending) {
-      this.reloading = Math.max(1.05, 2.08 - this.data.reload * 0.23);
+    if (!this.ammo && !this.ending) {
+      this.reloading = this.reloadDuration;
       this.sound.play("reload", 2.08 / this.reloading);
     }
   }
@@ -315,13 +392,18 @@ export class Round {
       this.autoAge += dt;
       if (this.autoAge < 0.081) return;
       this.autoAge = 0;
-      const a = this.tracePoint(this.traceStep),
-        b = this.tracePoint(this.traceStep + 1);
-      if (!this.holding) this.press(a.x, a.y);
-      this.carve(b.x, b.y);
+      const next = this.tin.hintPoint(this.traceLayout());
+      if (!this.holding) this.press(next.x, next.y);
+      else this.carve(next.x, next.y);
       return;
     }
-    const p = this.active();
+    const candidates = this.world.people.filter(
+      (p) => p.target && !p.dead && !p.escaped,
+    );
+    const p =
+      k === "rope"
+        ? this.active()
+        : candidates[this.autoChoice % Math.max(1, candidates.length)];
     if (!p) {
       this.cancel();
       return;
@@ -330,11 +412,132 @@ export class Round {
     this.autoAge += dt;
     if (this.autoAge < 0.49) return;
     if (!this.holding) this.press(this.world.w * 0.5, this.world.h * 0.85);
-    this.world.angles(this.world.locate(p));
-    if (this.autoAge > 1.08 && this.world.aim > 0.97) this.release();
+    const aimAtHead =
+      this.firstHead && !["hard", "bonus", "rope", "bridge"].includes(k);
+    const alternate =
+      Math.floor(this.autoChoice / Math.max(1, candidates.length)) % 2;
+    const anchor = aimAtHead !== Boolean(alternate) ? "head" : "chest";
+    let aimPoint = this.world.locate(p, anchor);
+    if (k === "bridge" && this.bridgeStep?.ready) {
+      aimPoint = this.world.tiles[this.bridgeStep.tile].position.clone();
+      aimPoint.x += 0.57;
+      aimPoint.y += 0.105;
+      aimPoint.z += 0.43;
+    }
+    this.world.angles(
+      aimPoint,
+      k === "bonus" ? this.world.cam.position : this.world.eye,
+    );
+    if (k === "bonus") return;
+    if (this.autoAge > 1.08 && this.world.aim > 0.97) {
+      const contact = this.world.contact(this.world.cross(), this);
+      if (
+        contact?.person?.target ||
+        contact?.zone === "rope" ||
+        (contact?.zone === "glass" && contact.tile === this.bridgeStep?.tile)
+      )
+        this.release();
+      else if (this.autoAge > 1.56) {
+        this.autoChoice++;
+        this.autoAge = 0.84;
+      }
+    }
+  }
+  advanceLights(dt) {
+    const duty = this.level.type === "light";
+    if (duty) {
+      for (const person of this.world.people) {
+        if (person.escaped) this.violators.delete(person);
+      }
+      if (this.world.people.every((p) => p.dead || p.escaped)) {
+        this.end(true, "选手均已判定");
+        return;
+      }
+    }
+    this.phase += dt;
+    if (!this.red) {
+      if (duty) {
+        this.greenClock = Math.max(0, this.greenClock - dt);
+        this.time = this.greenClock;
+        if (!this.greenClock) {
+          this.end(true, "执勤完成");
+          return;
+        }
+      }
+      const duration = 4.34579 / this.lightSpeed;
+      if (!this.preparingRed && this.phase >= duration - 0.3) {
+        this.preparingRed = true;
+        for (const p of this.world.people)
+          if (!p.dead && !p.escaped) prepareStop(p);
+      }
+      if (this.phase < duration) return;
+      this.red = true;
+      this.phase = 0;
+      this.preparingRed = false;
+      this.turnDelay = 0;
+      this.redGrace = 0.2;
+      this.sound.play("red");
+      if (duty) {
+        this.time = this.guardSeconds;
+        this.chooseViolators(
+          Math.min(
+            4,
+            2 +
+              Math.floor(
+                Math.random() *
+                  (1 + (this.data.completed[this.level.id]?.wins || 0)),
+              ),
+          ),
+        );
+      }
+      this.targets();
+      return;
+    }
+    this.redGrace = Math.max(0, this.redGrace - dt);
+    if (duty) {
+      this.time = Math.max(0, this.time - dt);
+      if (this.violators.size) {
+        if (!this.time) this.end(false, "红灯判定超时");
+        return;
+      }
+      this.turnDelay += dt;
+      if (this.turnDelay < 1.5) return;
+      this.time = this.greenClock;
+    } else if (this.phase < 2.1) return;
+    this.red = false;
+    this.phase = 0;
+    this.lightPhaseIndex++;
+    this.lightSpeed = Math.min(2, this.lightSpeed * 1.08);
+    this.sound.play("green", this.lightSpeed);
+    this.targets();
   }
   update(dt) {
     if (this.ended) return;
+    if (this.cinematic) {
+      const flight = this.cinematic;
+      const scaled = advanceFlight(flight, dt);
+      if (!flight.passed && flight.progress >= 0.46) {
+        flight.passed = true;
+        this.sound.play("pass");
+      }
+      this.elapsed += scaled;
+      this.world.update(scaled, this);
+      if (flight.progress >= 1) {
+        this.cinematic = null;
+        this.world.shotView.stop();
+        this.world.aim = 0;
+        this.world.kick = 0.28;
+        this.world.pose(0, false);
+        this.world.cam.updateMatrixWorld();
+        this.resolveShot(
+          flight.contact,
+          this.world.project(flight.contact.point),
+        );
+      }
+      this.draw();
+      this.ui();
+      return;
+    }
     this.elapsed += dt;
     this.noteTime -= dt;
     this.mark -= dt;
@@ -355,28 +558,66 @@ export class Round {
       }
     } else {
       this.auto(dt);
-      if (k === "bridge") {
+      if (this.cinematic) {
+        this.draw();
+        this.ui();
+        return;
+      }
+      if (k === "bonus" && this.holding && !this.cool && !this.reloading)
+        this.fire();
+      if (k === "bridge" && this.bridgeStep) {
         this.bridgeAge += dt;
-        if (this.bridgeAge >= 1.08) this.targets();
-      }
-      if (k === "light" || k === "run") {
-        this.phase += dt;
-        if (this.phase >= (this.red ? (k === "run" ? 2.1 : 3.6) : 4.35)) {
-          this.red = !this.red;
-          this.phase = 0;
-          this.redGrace = this.red ? 0.29 : 0;
-          this.sound.play(this.red ? "red" : "green");
-          this.targets();
+        this.bridgeStep = bridgeFrame(
+          this.bridgePlan,
+          this.bridgeIndex,
+          this.bridgeAge,
+        );
+        this.targets();
+        if (this.bridgeStep.escaped) {
+          const p = this.world.people[this.bridgeIndex];
+          p.g.position.set(this.bridgeStep.x, 0, this.bridgeStep.z);
+          p.escaped = true;
+          this.nextBridge();
+          if (!this.bridgeStep) this.end(true, "剩余选手已过桥");
         }
-        this.redGrace = Math.max(0, this.redGrace - dt);
       }
+      if (k === "rope") {
+        this.ropeAge += dt;
+        if (this.ropeAge >= 10) this.targets();
+      }
+      if (k === "sugar" && !this.sugarCleanup) {
+        this.sugarClock += dt;
+        let changed = false;
+        for (const p of this.world.people) {
+          if (p.cookieChecked || this.sugarClock < p.cookieDue) continue;
+          p.cookieChecked = true;
+          this.sugarResolved++;
+          if (p.cookieFails) this.violators.add(p);
+          else p.cleared = true;
+          changed = true;
+        }
+        if (changed) {
+          this.targets();
+          if (
+            this.sugarResolved === this.world.people.length &&
+            !this.violators.size
+          )
+            this.end(true, "糖饼判定完成");
+        }
+      }
+      if (k === "light" || k === "run") this.advanceLights(dt);
+      if (k === "trace" && this.holding && this.pathPos) {
+        if (this.tin.inside(this.pathPos, this.traceLayout())) {
+          this.pressure += dt;
+          if (this.pressure >= 3) this.end(false, "糖饼中心受压碎裂");
+        }
+      }
+      if (k === "hard" && this.world.people.some((p) => p.escaped))
+        this.end(false, "有选手越过了绿线");
       if (k === "run" && this.holding) {
         if (this.red && !this.redGrace) this.end(false, "红灯时移动了");
         else if (!this.red) {
-          this.progress = Math.min(
-            1,
-            this.progress + dt * (l.id === 12 ? 0.082 : 0.094),
-          );
+          this.progress = Math.min(1, this.progress + dt * 0.094);
           this.stepClock -= dt;
           if (this.stepClock <= 0) {
             this.sound.play("step");
@@ -388,13 +629,31 @@ export class Round {
           }
         }
       }
-      if (l.time && (k !== "bridge" || this.bridgeAge >= 1.08)) {
+      if (
+        l.time &&
+        k !== "light" &&
+        !this.ending &&
+        (k !== "bridge" || this.bridgeStep?.ready) &&
+        (k !== "run" || !this.red)
+      ) {
         const last = Math.ceil(this.time);
         this.time = Math.max(0, this.time - dt);
         if (last !== Math.ceil(this.time) && this.time < 4 && this.time > 0)
           this.sound.play("tick");
-        if (this.time <= 0)
-          this.end(false, k === "bridge" ? "选手已逃过判定" : "执勤时间已到");
+        if (this.time <= 0) {
+          if (k === "bonus") this.end(true, "限时扫场结束");
+          else if (k === "sugar" && !this.sugarCleanup && this.violators.size) {
+            this.sugarCleanup = true;
+            this.time = 15;
+            this.speak("最后判定");
+          } else if (k === "sugar")
+            this.end(
+              !this.violators.size,
+              this.violators.size ? "有违规选手未处理" : "执勤完成",
+            );
+          else
+            this.end(false, k === "bridge" ? "危险玻璃判定超时" : "时间已到");
+        }
       }
     }
     if (this.holding && this.data.settings.auto) this.autoHoldAge += dt;
@@ -404,17 +663,23 @@ export class Round {
   }
   ui() {
     const k = this.level.type;
-    const set = (id, v) => {
-      const el = document.getElementById(id);
-      if (el.textContent !== v) el.textContent = v;
-    };
-    set(
-      "round-label",
-      String(this.level.id + 1).padStart(2, "0") + "  ·  " + this.level.name,
-    );
+    const set = this.writeHud;
+    if (this.cinematic) {
+      for (const id of [
+        "round-label",
+        "ammo",
+        "timer",
+        "goal",
+        "instruction",
+        "callout",
+      ])
+        set(id, "");
+      return;
+    }
+    set("round-label", this.level.name);
     set(
       "ammo",
-      ["trace", "run"].includes(k)
+      ["trace", "run", "bonus"].includes(k)
         ? ""
         : this.reloading
           ? "换弹中…"
@@ -422,104 +687,63 @@ export class Round {
     );
     set(
       "timer",
-      this.level.time
-        ? "00:" + String(Math.ceil(this.time)).padStart(2, "0")
+      this.level.time && (k !== "bridge" || this.bridgeStep?.ready)
+        ? [Math.floor(Math.ceil(this.time) / 60), Math.ceil(this.time) % 60]
+            .map((v) => String(v).padStart(2, "0"))
+            .join(":")
         : "",
     );
     let goal = "已完成  " + this.hits + " / " + this.level.goal;
+    if (k === "bonus") goal = "得分　" + this.hits;
+    if (k === "rope")
+      goal = this.ropeAge < 10 ? "两队正在拔河" : "落败一队已悬空";
+    if (k === "sugar" || k === "light") goal = "已判定　" + this.hits + " 人";
     if (k === "run" || k === "trace")
       goal =
         (k === "run" ? "终点进度  " : "刻痕进度  ") +
         Math.round(this.progress * 100) +
         "%";
     if (k === "light" || k === "run")
-      goal = (this.red ? "红灯 · 停" : "绿灯 · 行") + "　" + goal;
-    if (k === "bridge" && !this.active() && this.hits < this.level.goal)
-      goal = "选手正在跳跃　" + this.hits + " / " + this.level.goal;
+      goal =
+        (this.preparingRed
+          ? "准备停下"
+          : this.red
+            ? "红灯 · 停"
+            : "绿灯 · 行") +
+        "　" +
+        goal;
+    if (k === "bridge" && !this.bridgeStep?.ready)
+      goal =
+        this.hits === this.level.goal
+          ? "等待幸存选手过桥"
+          : "选手正在跳跃　" + this.hits + " / " + this.level.goal;
     set("goal", goal);
     set(
       "instruction",
       this.data.settings.auto
         ? "自动玩已开启"
-        : this.holding && !["trace", "run"].includes(k)
+        : this.holding && !["trace", "run", "bonus"].includes(k)
           ? "拖动微调 · 松手开火"
-          : hints[k],
+          : k === "tutorial" && this.shots === 0
+            ? ""
+            : hints[k],
     );
     set("callout", this.noteTime > 0 ? this.note : "");
-  }
-  drawCookie() {
-    const c = this.c,
-      { w, h } = this.world,
-      { x, y, r } = this.traceLayout();
-    c.fillStyle = "#231a14b8";
-    c.fillRect(0, 0, w, h);
-    const circle = (rad, color) => {
-      c.beginPath();
-      c.arc(x, y, rad, 0, Math.PI * 2);
-      c.fillStyle = color;
-      c.fill();
-    };
-    circle(r * 1.49, "#777977");
-    circle(r * 1.46, "#e1ded1");
-    circle(r * 1.41, "#918f82");
-    circle(r * 1.37, "#92652f");
-    const gold = c.createRadialGradient(
-      x - r * 0.3,
-      y - r * 0.4,
-      r * 0.1,
-      x,
-      y,
-      r * 1.37,
-    );
-    gold.addColorStop(0, "#f1c478");
-    gold.addColorStop(0.73, "#dcaa59");
-    gold.addColorStop(1, "#bd843f");
-    circle(r * 1.34, gold);
-    for (let i = 0; i < 240; i++) {
-      const a = i * 2.39996,
-        d = Math.sqrt((i + 0.5) / 240) * r * 1.29;
-      c.fillStyle = i % 3 ? "#9c682a3a" : "#ffdc923f";
-      c.beginPath();
-      c.arc(
-        x + Math.cos(a) * d,
-        y + Math.sin(a) * d,
-        1 + (i % 3) * 0.52,
-        0,
-        Math.PI * 2,
-      );
-      c.fill();
-    }
-    const line = (end, color, width) => {
-      c.beginPath();
-      for (let i = 0; i <= end; i++) {
-        const p = this.tracePoint(i);
-        if (i) c.lineTo(p.x, p.y);
-        else c.moveTo(p.x, p.y);
-      }
-      c.strokeStyle = color;
-      c.lineWidth = width;
-      c.lineJoin = "round";
-      c.stroke();
-    };
-    line(this.path.length - 1, "#9c682a", 5);
-    line(this.path.length - 1, "#edbc70", 2);
-    line(this.traceStep, "#5e442e", 4);
-    const q = this.tracePoint(this.traceStep);
-    c.beginPath();
-    c.arc(q.x, q.y, 7 + Math.sin(this.elapsed * 5), 0, Math.PI * 2);
-    c.fillStyle = "#fff3c3";
-    c.fill();
-    c.strokeStyle = "#78562f";
-    c.lineWidth = 2;
-    c.stroke();
   }
   draw() {
     const c = this.c,
       w = this.world,
       { width: ww, height: hh } = this.overlay;
     c.clearRect(0, 0, ww, hh);
+    if (this.cinematic) return;
     if (this.level.type === "trace") {
-      this.drawCookie();
+      this.tin.draw(
+        c,
+        this.traceLayout(),
+        this.pathPos,
+        this.elapsed,
+        this.pressure,
+      );
       return;
     }
     const drawLabel = (p, txt) => {
@@ -527,35 +751,33 @@ export class Round {
       c.font =
         "bold " + Math.round(clamp(12 + w.aim * 3, 12, 17)) + "px sans-serif";
       c.textAlign = "center";
-      const labelW = c.measureText(txt).width + 12;
-      c.fillStyle = "#a5233bea";
-      c.fillRect(p.x - labelW / 2, p.y - 19, labelW, 19);
-      c.beginPath();
-      c.moveTo(p.x - 4, p.y);
-      c.lineTo(p.x + 4, p.y);
-      c.lineTo(p.x, p.y + 4);
-      c.fill();
-      c.fillStyle = "white";
-      c.fillText(txt, p.x, p.y - 5);
+      c.fillStyle = "#f83730";
+      c.strokeStyle = "#ffe0bb";
+      c.lineWidth = 1.65;
+      c.strokeText(txt, p.x, p.y - 3);
+      c.fillText(txt, p.x, p.y - 3);
     };
-    if (this.level.type === "rope") {
+    if (this.level.type === "rope" && w.knot.visible) {
       const q = w.project(w.locate(w.knot));
       drawLabel({ ...q, y: q.y - 11 }, "绳结");
     }
     for (const p of w.people)
-      if (p.target && !p.dead) {
+      if (p.target && !p.dead && this.level.type !== "hard") {
         const q = w.screen(p);
-        drawLabel({ ...q, y: q.top - 7 }, String(p.id));
+        const header =
+          this.level.type === "light"
+            ? w.project(w.locate(p, 1.99))
+            : { ...q, x: q.labelX, y: q.top - 5 - q.height * 0.16 };
+        drawLabel(header, String(p.id));
         if (this.level.type === "bridge") {
-          const tile =
-            w.tiles[(13 - this.bridgeIndex) * 2 + (this.bridgeIndex % 2)];
+          const tile = w.tiles[this.bridgeStep?.tile];
           if (tile) {
             c.beginPath();
             for (const [i, [x, z]] of [
-              [0, [-1, -0.87]],
-              [1, [1, -0.87]],
-              [2, [1, 0.87]],
-              [3, [-1, 0.87]],
+              [0, [-1.065, -1.38]],
+              [1, [1.065, -1.38]],
+              [2, [1.065, 1.38]],
+              [3, [-1.065, 1.38]],
             ]) {
               const point = tile.position.clone();
               point.x += x;
@@ -572,6 +794,22 @@ export class Round {
           }
         }
       }
+    if (w.aim <= 0.3 && !["trace", "run"].includes(this.level.type)) {
+      const { x, y } = w.cross(),
+        span = this.level.type === "bonus" ? 14 : 5.5;
+      c.strokeStyle = "#fffdf0";
+      c.lineWidth = 1.3;
+      c.beginPath();
+      c.moveTo(x - span, y);
+      c.lineTo(x - 2, y);
+      c.moveTo(x + 2, y);
+      c.lineTo(x + span, y);
+      c.moveTo(x, y - span);
+      c.lineTo(x, y - 2);
+      c.moveTo(x, y + 2);
+      c.lineTo(x, y + span);
+      c.stroke();
+    }
     if (w.aim > 0.025) {
       const { x, y } = w.cross(),
         r = Math.min(w.w * 0.413, w.h * 0.33),
@@ -625,6 +863,44 @@ export class Round {
       c.arc(x, y, Math.max(2, r * 0.027), 0, Math.PI * 2);
       c.fillStyle = ink;
       c.fill();
+      c.restore();
+    }
+    if (
+      this.level.type === "tutorial" &&
+      this.shots === 0 &&
+      !this.data.settings.auto
+    ) {
+      const x = w.w * 0.5,
+        y = w.h * (this.holding ? 0.218 : 0.74);
+      c.save();
+      c.textAlign = "center";
+      c.font =
+        "bold " + Math.round(Math.min(21, w.w * 0.045)) + "px sans-serif";
+      c.strokeStyle = "#30313175";
+      c.lineWidth = 2.3;
+      c.fillStyle = "#fff8e7";
+      const text = this.holding ? "松手开火" : "按住并拖动瞄准";
+      c.strokeText(text, x, y);
+      c.fillText(text, x, y);
+      if (!this.holding) {
+        const radius = Math.min(23, w.w * 0.058),
+          cy = y + radius * 1.75;
+        const beat = (Math.sin(this.elapsed * 3.5) + 1) * 0.5;
+        const dx = (beat - 0.5) * radius * 0.9;
+        c.lineWidth = 1.8;
+        c.strokeStyle = "#fff8e7ce";
+        c.beginPath();
+        c.arc(x, cy, radius * (0.9 + 0.12 * beat), 0, 2 * Math.PI);
+        c.stroke();
+        c.beginPath();
+        c.moveTo(x - radius * 0.45, cy);
+        c.lineTo(x + radius * 0.45, cy);
+        c.stroke();
+        c.fillStyle = "#fff8e7";
+        c.beginPath();
+        c.arc(x + dx, cy, radius * 0.21, 0, 2 * Math.PI);
+        c.fill();
+      }
       c.restore();
     }
     if (this.flash > 0) {
