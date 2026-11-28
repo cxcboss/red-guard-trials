@@ -81,6 +81,31 @@ export function wardrobeBackdrop() {
   texture.colorSpace = T.SRGBColorSpace;
   return texture;
 }
+let hallFinish;
+function hallWall() {
+  if (hallFinish) return hallFinish;
+  const surface = document.createElement("canvas");
+  surface.width = 512;
+  surface.height = 512;
+  const ctx = surface.getContext("2d");
+  const light = ctx.createRadialGradient(145, 210, 8, 145, 210, 368);
+  light.addColorStop(0, "#657572");
+  light.addColorStop(.55, "#465654");
+  light.addColorStop(1, "#283537");
+  ctx.fillStyle = light;
+  ctx.fillRect(0, 0, 512, 512);
+  const grain = seed(7832);
+  const plaster = ctx.getImageData(0, 0, 512, 512);
+  for (let i = 0; i < plaster.data.length; i += 4) {
+    const fleck = (grain() - .5) * 10;
+    for (let c = 0; c < 3; c++) plaster.data[i+c] += fleck;
+  }
+  ctx.putImageData(plaster, 0, 0);
+  const texture = new T.CanvasTexture(surface);
+  texture.colorSpace = T.SRGBColorSpace;
+  hallFinish = new T.MeshStandardMaterial({ map: texture, roughness: .95 });
+  return hallFinish;
+}
 export function hall(p) {
   const a = group(p);
   box(a, 0, -0.2, 0, 38, 0.35, 42, "#405159");
@@ -89,23 +114,16 @@ export function hall(p) {
     box(a, 0, -0.018, i * 1.65, 24, 0.014, 0.016, "#27383d");
   }
   for (let i = -3; i <= 3; i++) panel(a, i * 2.56, -6, 2.53, 6);
-  box(a, 0.4, 2.2, -5.8, 4.1, 4.4, 0.22, "#18272f");
-  for (const s of [-1, 1]) {
-    box(a, 0.4 + s * 0.92, 1.65, -5.65, 1.79, 3.3, 0.19, "#35434e");
-    box(a, 0.4 + s * 1.81, 1.67, -5.4, 0.077, 3.32, 0.07, glow("#ff5364"));
-    for (let j = 0; j < 5; j++)
-      stripe(
-        a,
-        0.4 + s * (1.55 - j * 0.22),
-        0.35,
-        -5.5,
-        0.085,
-        0.29,
-        "#ab5f56",
-        -0.5,
-      );
+  // Slatted steel catches the side light behind the guard. Recessed fixtures frame the portrait.
+  box(a, 0, 2.7, -5.73, 5.5, 5.4, .24, hallWall());
+  for (let i = 10; i <= 21; i++) {
+    const blade = box(a, i * .123, 2.7, -5.55, .052, 5.35, .045, "#344344");
+    blade.rotation.y = -.38;
   }
-  box(a, 0.4, 3.33, -5.39, 3.72, 0.064, 0.075, glow("#ff5364"));
+  for (const s of [-1, 1]) {
+    box(a, s * 1.32, 2.0, -5.4, .10, 4.0, .12, "#111d24");
+    box(a, s * 1.32, 2.4, -5.31, .026, 2.55, .025, glow("#d9b99e"));
+  }
   for (let k = 0; k < 4; k++) {
     const z = -6 + k * 3.2;
     for (const s of [-1, 1]) {
@@ -155,12 +173,12 @@ export function hall(p) {
   }
   bake(a);
   const bg = guard(p, 0, 2);
-  bg.position.set(-1.5, 0.02, -4);
+  bg.position.set(-2.25, 0.02, -4);
   bg.rotation.y = 0.5;
   const bg2 = guard(p, 0, 1);
   bg2.position.set(2.8, 0.02, -4.65);
   bg2.rotation.y = -0.65;
-  floorShadow(p, -1.5, 0, -4, 1.6, 1);
+  floorShadow(p, -2.25, 0, -4, 1.6, 1);
   floorShadow(p, 2.8, 0, -4.65, 1.6, 1);
 }
 let sand;

@@ -65,7 +65,7 @@ try {
   const activate = targetId => send("Target.activateTarget", { targetId });
   const click = selector => evaluate("document.querySelector(" + JSON.stringify(selector) + ").click()");
   await activate(game);
-  await page("Page.navigate", { url: process.argv[2] || "http://127.0.0.1:18437/?v=6" });
+  await page("Page.navigate", { url: process.argv[2] || "http://127.0.0.1:18437/" });
   await until('document.querySelector("#boot")?.hidden');
   await click("#start");
   await activate(other);

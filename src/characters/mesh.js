@@ -70,6 +70,7 @@ function influences(x, y, zone) {
   if (zone === 11 || zone === 12 || zone === 15) return one(0);
   if (zone === 14) return one(arm + 6);
   if (zone === 16) zone = 2;
+  if (zone === 17 || zone === 18) zone = 1;
   if (zone === 5) return one(arm + 3);
   if (zone >= 7) return one(4);
   if (zone === 6) return pair(3, 4, smooth(y, 0.827, 0.868));
@@ -103,25 +104,25 @@ function diskMask(lod) {
     f = [],
     nr = lod === 2 ? 4 : lod === 1 ? 8 : 15,
     na = lod === 2 ? 16 : lod === 1 ? 32 : 56;
-  for (let j = 0; j <= nr; j++)
+  // The rolled edge and its recessed gasket have their own silhouette in profile.
+  const rings = Array.from({ length: nr + 1 }, (_, i) => [0.91 * i / nr, 0]);
+  rings.push([0.928, -0.0008], [0.952, 0.0018], [0.98, 0.0034], [1.013, 0.0017], [1.035, -0.0025], [1.035, -.023]);
+  for (const [j, [radius, lip]] of rings.entries()) {
     for (let i = 0; i < na; i++) {
-      const r = j / nr,
-        a = (i * Math.PI * 2) / na,
-        yy = Math.cos(a) * r;
-      const x = Math.sin(a) * r * (0.0575 + 0.006 * yy);
-      const y = 0.912 + yy * 0.076;
-      const z =
-        0.083 -
-        0.04 * Math.pow(r, 1.8) +
-        0.002 * yy -
-        0.0018 * Math.exp(-Math.pow((yy + 0.21) / 0.06, 2));
+      const angle = (i * Math.PI * 2) / na;
+      const yy = Math.cos(angle) * radius;
+      const x = Math.sin(angle) * radius * (0.0575 + 0.006 * yy);
+      const y = 0.912 + yy * 0.071;
+      const jaw = smooth(-yy, 0.16, 0.68);
+      const z = 0.087 - 0.041 * radius ** 1.85 + lip + 0.002 * yy
+        - 0.004 * jaw - 0.003 * Math.exp(-(((yy + 0.19 - Math.abs(x) * 2) / 0.044) ** 2));
       v.push(x, y, z);
-      if (j < nr) {
-        const q = j * na + i,
-          k = j * na + ((i + 1) % na);
+      if (j + 1 < rings.length) {
+        const q = j * na + i, k = j * na + ((i + 1) % na);
         f.push(q, k, q + na, k, k + na, q + na);
       }
     }
+  }
   return { v, t: f, sections: [[10, 0, v.length / 3]] };
 }
 const accessoryCache = new Map();
@@ -228,6 +229,58 @@ function tailoringDetails(kind, lod) {
         new T.TubeGeometry(path, vertices.length * 2, radius, 4, false),
       );
     }
+    if (guard && lod === 0) {
+      const coat = unpack(guardClothing, 0);
+      const [, start, count] = coat.sections[0];
+      // Sample the front triangle at the stitching point so the trim follows the garment.
+      function fabricDepth(x, y) {
+        let front = -Infinity;
+        for (let i = 0; i < coat.t.length; i += 3) {
+          const a = coat.t[i], b = coat.t[i + 1], c = coat.t[i + 2];
+          if (a < start || a >= start + count) continue;
+          const v = coat.v;
+          const ax = v[a*3], ay = v[a*3+1];
+          const bx = v[b*3], by = v[b*3+1];
+          const cx = v[c*3], cy = v[c*3+1];
+          if (x < Math.min(ax,bx,cx) || x > Math.max(ax,bx,cx) || y < Math.min(ay,by,cy) || y > Math.max(ay,by,cy)) continue;
+          const den = (by-cy)*(ax-cx)+(cx-bx)*(ay-cy);
+          if (Math.abs(den) < 1e-10) continue;
+          const u = ((by-cy)*(x-cx)+(cx-bx)*(y-cy))/den;
+          const w = ((cy-ay)*(x-cx)+(ax-cx)*(y-cy))/den;
+          if (u >= 0 && w >= 0 && u+w <= 1)
+            front = Math.max(front,u*v[a*3+2]+w*v[b*3+2]+(1-u-w)*v[c*3+2]);
+        }
+        return front;
+      }
+      for (const side of [-1, 1]) {
+        const flap = [], faces = [];
+        for (let j = 0; j <= 4; j++) {
+          for (let i = 0; i <= 8; i++) {
+            const u = i/8, v = j/4;
+            const x = side * (.024 + u*.057);
+            const y = .722 - u*.010 - v*(.012+.009*Math.sin(u*Math.PI));
+            const thickness = .001 + .0027 * Math.sin(u*Math.PI) * v;
+            flap.push(x,y,fabricDepth(x,y)+thickness);
+            if (i && j) {
+              const n = j*9+i;
+              if (side > 0) faces.push(n-10,n,n-9,n-10,n-1,n);
+              else faces.push(n-10,n-9,n,n-10,n,n-1);
+            }
+          }
+        }
+        part(17,flap,faces);
+        const x = side*.053, y = .704;
+        addRegion(18,new T.SphereGeometry(.0023,8,5),x,y,fabricDepth(x,y)+.0031);
+      }
+      const track = [];
+      for (let i = 0; i <= 24; i++) {
+        const y = .529 + i*.0116;
+        track.push([0,y,fabricDepth(0,y)+.001]);
+      }
+      line(17,track,.0023);
+      const y = .768, z = fabricDepth(0,y);
+      line(18,[[0,y+.004,z+.002],[.003,y-.004,z+.005],[.003,y-.013,z+.006],[-.002,y-.013,z+.006],[-.002,y-.004,z+.005],[0,y+.004,z+.002]],.0011);
+    }
     if (lod === 0) {
       // Raised woven shoelaces and eyelet rows sit over the actual sloping vamp.
       for (const s of [-1, 1]) {
@@ -307,7 +360,7 @@ function geometry(kind, variant, low = false) {
           uniform.trousers || uniform.coat,
           "#24242b",
           uniform.hood || uniform.coat,
-          "#2a2831",
+          "#464049",
         ]
       : [
           "#fff",
@@ -321,6 +374,8 @@ function geometry(kind, variant, low = false) {
   // Foreground accents are part of the skinned body and share its single draw call.
   palette[11] = new T.Color("#352632");
   palette[12] = new T.Color("#71656b");
+  palette[17] = new T.Color(isGuard ? uniform.coat : "#28685c").multiplyScalar(.64);
+  palette[18] = new T.Color("#767679");
   palette[14] = new T.Color(isGuard ? "#4e4b52" : "#c0c3b4");
   palette[15] = new T.Color(isGuard ? uniform.coat : "#327368");
   palette[15].multiplyScalar(0.67);
@@ -494,6 +549,12 @@ function finishMaterial(kind, mark = 0, detail = 0) {
        if (vRegion<2.5 || (vRegion>3.5 && vRegion<4.5)) {
          vec2 weaveCoords=vec2(p.x+.54*p.z, p.y+.37*p.z);
          float weave=wire(weaveCoords,720.);
+         // Broad twill remains visible at wardrobe distance; filter fine threads before they shimmer.
+         vec2 grainCoords=weaveCoords*vec2(218.,184.);
+         float grainPhase=grainCoords.x+grainCoords.y+.24*sin(6.283*grainCoords.y);
+         float twill=cos(6.283*grainPhase)*(1.-smoothstep(.16,.65,fwidth(grainPhase)));
+         float yarn=sin(p.y*269.+2.*sin(p.z*84.+p.x*39.))*cos(p.x*198.+p.z*146.);
+         diffuseColor.rgb*=1.+.069*twill+.024*yarn;
          float dye=.975+.020*sin(p.x*77.+p.z*33.+p.y*41.)*cos(p.y*25.-p.z*55.);
          diffuseColor.rgb*=dye*(.923+.10*weave+14.*fold(p,vRegion));
 
@@ -509,6 +570,18 @@ function finishMaterial(kind, mark = 0, detail = 0) {
            ${
              kind === "guard"
                ? `float frontPocket=stroke(p.y-(.699-.045*ax),.0015)*stripe(ax,.034,.080)*front;
+             float armPanel=stripe(ax,.153,.209)*smoothstep(-.014,.012,p.z);
+             float panelEdge=max(stroke(ax-.154,.0013),stroke(ax-.208,.0013))*smoothstep(-.011,.014,p.z);
+             diffuseColor.rgb*=1.-.24*armPanel-.18*panelEdge;
+             float stitches=stroke(abs(ax-.181)-.022,.0008)*smoothstep(-.005,.014,p.z);
+             diffuseColor.rgb+=.032*stitches;
+             vec2 patchUV=vec2(ax-.177,p.z-.016);
+             vec2 patchEdge=abs(patchUV)-vec2(.017,.012);
+             float badgeCoverage=1.-smoothstep(.001,.003,length(max(patchEdge,0.)));
+             badgeCoverage*=smoothstep(.772,.797,p.y);
+             diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.043,.04,.042),badgeCoverage*.83);
+             float bars=max(stroke(patchUV.x+.004,.0016),stroke(patchUV.x-.004,.0016))*stripe(patchUV.y,-.008,.008);
+             diffuseColor.rgb=mix(diffuseColor.rgb,uniformTrim,badgeCoverage*bars*.73);
              float stitching=stroke(p.y-(.704-.045*ax),.00045)*stripe(ax,.036,.079)*front;
              float backYoke=stroke(p.y-(.752-.26*ax),.0012)*stripe(ax,.0,.148)*(1.-smoothstep(-.048,-.015,p.z));
              float sleeveSeam=stroke(p.z+.019,.0010)*smoothstep(.132,.167,ax)*(1.-smoothstep(.733,.754,p.y));
@@ -549,13 +622,23 @@ function finishMaterial(kind, mark = 0, detail = 0) {
              diffuseColor.rgb=mix(diffuseColor.rgb,uniformTrim,trouserTape*.86);` : ""}
          }else{
            float seam=stroke(p.x,.0012)*(1.-smoothstep(-.066,-.02,p.z));
-           diffuseColor.rgb*=1.-.22*seam;
+           float yy=(p.y-.912)/.071;
+           float opening=length(vec2(p.x/(.0575+.006*clamp(yy,-1.,1.)),yy));
+           float welt=stroke(opening-1.084,.015)*smoothstep(.025,.052,p.z);
+           diffuseColor.rgb*=1.-.22*seam-.3*welt;
          }
        }else if(vRegion>2.5 && vRegion<3.5){
          float outsole=1.-smoothstep(.007,.015,p.y);
          float welt=stroke(p.y-.014,.0013)*smoothstep(.015,.025,abs(ax-.061));
          float toeSeam=stroke(p.z-.041+1.04*abs(ax-.061),.0012)*smoothstep(.020,.034,p.y);
          diffuseColor.rgb*=1.-.29*outsole-.17*toeSeam;diffuseColor.rgb+=welt*.018;
+       }else if(vRegion>4.5 && vRegion<5.5){
+         float cuff=stripe(ax,.404,.423);
+         float piping=stroke(ax-.421,.0015);
+         float knuckle=smoothstep(.745,.758,p.y)*stripe(ax,.432,.461);
+         float ridges=stroke(abs(ax-.445)-.006,.0015)*smoothstep(.747,.755,p.y);
+         diffuseColor.rgb*=1.-.35*cuff+.24*knuckle+.32*ridges;
+         diffuseColor.rgb+=vec3(.022,.018,.018)*piping;
        }else if(vRegion>6.5 && vRegion<7.5){
          vec2 eye=vec2(ax-.0169,p.y-.9288);
          float rr=length(eye);float limb=1.-smoothstep(.0039,.00445,rr);
@@ -565,10 +648,25 @@ function finishMaterial(kind, mark = 0, detail = 0) {
          float shine=1.-smoothstep(.00050,.00085,length(eye-vec2(-.00135,.0019)));
          diffuseColor.rgb=mix(shade,vec3(.9,.91,.87),shine*.85);
        }else if(vRegion>9.5 && vRegion<10.5){
-         vec2 uv=vec2(p.x,p.y);float mesh=wire(mat2(.94,-.34,.34,.94)*uv,330.);
-         diffuseColor.rgb*=.42+1.27*mesh;
-         float jaw=stroke(p.y-(.897+.12*ax),.00095);
-         diffuseColor.rgb*=1.-jaw*.73;
+         float yy=(p.y-.912)/.071;
+         float radius=length(vec2(p.x/(.0575+.006*yy),yy));
+         vec2 face=vec2(p.x*(1.+.20*radius*radius),p.y-.912);
+         vec2 grid=face*vec2(245.,280.);
+         vec2 pixel=fwidth(grid);
+         grid.x+=.5*mod(floor(grid.y),2.);
+         vec2 cell=fract(grid)-.5;
+         float aa=clamp(max(pixel.x,pixel.y)*.45,.025,.34);
+         float hole=1.-smoothstep(.30-aa,.30+aa,length(cell));
+         float lip=1.-smoothstep(.07,.16+aa,abs(length(cell-vec2(.035,-.045))-.35));
+         float resolve=1.-smoothstep(.32,1.,max(pixel.x,pixel.y));
+         vec3 plate=vec3(.044,.051,.059)*(1.-.075*cos(yy*5.));
+         vec3 perforated=mix(plate*(1.+.48*lip),vec3(.0025,.0035,.0055),hole);
+         vec3 finish=mix(plate*.75,perforated,resolve);
+         float gasket=stripe(radius,.918,.948);
+         finish=mix(finish,vec3(.009,.012,.017),gasket);
+         finish=mix(finish,vec3(.063,.072,.078),smoothstep(.948,.974,radius));
+         float joint=stroke(p.y-(.8975+.14*ax),.0010);
+         diffuseColor.rgb=finish*(1.-joint*.67);
          vec2 d=vec2(p.x,p.y-.942);
          ${maskMarks[uniform.emblem]}
          diffuseColor.rgb=mix(diffuseColor.rgb,uniformTrim,insignia);
@@ -592,6 +690,8 @@ function finishMaterial(kind, mark = 0, detail = 0) {
       .replace(
         "#include <roughnessmap_fragment>",
         `#include <roughnessmap_fragment>
+       if(vRegion>9.5&&vRegion<10.5)roughnessFactor=.47;
+       if(vRegion>17.5)roughnessFactor=.39;
        if(vRegion>6.5&&vRegion<7.5)roughnessFactor=.36;
        if(vRegion>5.5&&vRegion<6.5)roughnessFactor=.76;
        if(vRegion>7.5&&vRegion<8.5)roughnessFactor=.66;`,

@@ -96,6 +96,9 @@ export class World {
     this.time = 0;
   }
   light(bg, fog, day) {
+    this.sun.position.set(-6, 9, 7);
+    this.edge.color.set("#e68a94");
+    this.edge.position.set(4, 3, -4);
     this.scene.background = new T.Color(bg);
     this.scene.fog = new T.FogExp2(fog, day ? 0.012 : 0.043);
     this.skyLight.color.set(day ? "#fff7e3" : "#e4f1fc");
@@ -105,10 +108,21 @@ export class World {
     this.sun.intensity = day ? 2.0 : 2.45;
     this.edge.intensity = day ? 0.6 : 2.0;
   }
+  lobbyLight() {
+    this.light("#27303a", "#28343d", false);
+    this.sun.position.set(-3, 3.5, 3.6);
+    this.sun.color.set("#fff0da");
+    this.sun.intensity = 2.85;
+    this.skyLight.intensity = .88;
+    this.skyLight.groundColor.set("#545d70");
+    this.edge.position.set(3, 2, -1.3);
+    this.edge.color.set("#a4cce2");
+    this.edge.intensity = 3.4;
+  }
   lobby(skin) {
     this.clear();
     this.mode = "home";
-    this.light("#27353d", "#32424a", false);
+    this.lobbyLight();
     this.hallSet = group(this.env);
     hall(this.hallSet);
     this.hero = guard(this.env, skin, skin);
@@ -132,8 +146,7 @@ export class World {
       this.skyLight.groundColor.set("#90a1ab");
     } else if (!area && this.previewArea) {
       this.hallSet.visible = true;
-      this.edge.color.set("#e68a94");
-      this.light("#27353d", "#32424a", false);
+      this.lobbyLight();
     }
     this.previewArea = area;
     this.homePose(this.time);
@@ -154,18 +167,16 @@ export class World {
       this.plinth.position.x = this.heroShadow.position.x = 0;
       return;
     }
-    const ar = this.w / this.h,
-      small = ar < 0.87;
-    this.cam.fov = small ? 36 : 33;
-    const d = small ? 3.85 : 3.99;
-    const span = Math.tan(T.MathUtils.degToRad(this.cam.fov / 2)) * d;
-    this.cam.position.set(0, small ? 1.36 : 1.49, d);
-    this.cam.lookAt(0, small ? 1.23 : 1.14, 0);
+    // Keep the head and hands in the portrait above the bottom controls.
+    this.cam.fov = 32;
+    const d = Math.max(3.22, 1.44 / this.cam.aspect);
+    this.cam.position.set(0, 1.47, d);
+    this.cam.lookAt(0, 1.32, 0);
     this.cam.updateProjectionMatrix();
-    const x = span * ar * (small ? 0.4 : 0.42);
-    this.hero.position.set(x, 0.046 + Math.sin(t * 1.4) * 0.007, 0);
-    this.hero.scale.setScalar(small ? 0.975 : 1.01);
-    this.hero.rotation.y = -0.29 + Math.sin(t * 0.32) * 0.042;
+    const x = .03;
+    this.hero.position.set(x, .046 + Math.sin(t * 1.4) * .007, 0);
+    this.hero.scale.setScalar(.985);
+    this.hero.rotation.y = -0.09 + Math.sin(t * 0.32) * 0.042;
     this.plinth.position.x = x;
     this.heroShadow.position.x = x;
   }

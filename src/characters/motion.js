@@ -741,6 +741,11 @@ function holdProp(r, time, aim, recoil, reload, pitch = 0) {
       .multiply(g.scale)
       .applyQuaternion(g.quaternion)
       .add(g.position);
+    // The palms rest against the outside of the prop. Keep their volume clear of it in the lobby pose.
+    if (!field) {
+      target.z += (s > 0 ? .034 : .038) * (1 - aim);
+      target.y -= (s > 0 ? .007 : .012) * (1 - aim);
+    }
     if (s > 0) {
       target.x = mix(target.x, 0.101, reach);
       target.y = mix(target.y, 0.518, reach);

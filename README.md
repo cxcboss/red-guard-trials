@@ -1,6 +1,6 @@
 # 红衣守卫
 
-[打开竖屏试玩](https://cxcboss.github.io/red-guard-trials/?v=6) · [直接试穿皮肤](https://cxcboss.github.io/red-guard-trials/?v=6#skins) · [原版关卡与动作对照](docs/原版关卡对照.md)
+[打开竖屏试玩](https://cxcboss.github.io/red-guard-trials/?v=7) · [直接试穿皮肤](https://cxcboss.github.io/red-guard-trials/?v=7#skins) · [原版关卡与动作对照](docs/原版关卡对照.md)
 
 网页试玩从高台训练开始，也可以在大厅的「关卡」直接选择九种玩法。按主线游玩时，常规执勤依次轮换玻璃桥、木头人、糖饼裁判和拔河。网页保存当前设备上的成绩、金币、装备、皮肤和设置。原网页的十五项线性存档会自动迁移。
 

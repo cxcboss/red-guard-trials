@@ -294,19 +294,12 @@ function openPage(k) {
             .filter((l) => l.group === key)
             .map((l) => {
               const won = data.completed[l.id];
-              return (
-                '<button class="list-row ' +
-                (l.id === data.selected ? "selected" : "") +
-                '" data-action="level-' +
-                l.id +
-                '"><span class="num">' +
-                String(l.id + 1).padStart(2, "0") +
-                "</span><strong>" +
-                l.name +
-                "</strong><em>" +
-                (l.id === data.selected ? "已选择" : won ? "已完成" : "可挑战") +
-                "</em></button>"
-              );
+              const selected = l.id === data.selected;
+              return `<button class="list-row ${selected ? "selected" : ""}" data-action="level-${l.id}" aria-pressed="${selected}">
+                <img class="scene-thumb" src="./play/scenes/${l.type}.webp" alt="" width="76" height="46">
+                <span class="level-info"><strong>${l.name}</strong><small>${l.place}</small></span>
+                <em>${selected ? "已选择" : won ? "已完成" : "可挑战"}</em>
+              </button>`;
             })
             .join(""),
       )
