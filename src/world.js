@@ -14,7 +14,7 @@ import {
   glow,
   tube,
 } from "./models.js";
-import { field, hall, theatre } from "./sets.js";
+import { field, hall, theatre, wardrobeBackdrop } from "./sets.js";
 
 import { contestantSpawns, bridgeQueue, finishLineX } from "./staging.js";
 import { breakPane } from "./glass.js";
@@ -84,6 +84,8 @@ export class World {
     this.tiles = [];
     this.fx = [];
     this.hero = null;
+    this.hallSet = null;
+    this.previewArea = null;
     this.doll = null;
     this.knot = null;
     this.ropeEnds = [];
@@ -107,7 +109,8 @@ export class World {
     this.clear();
     this.mode = "home";
     this.light("#27353d", "#32424a", false);
-    hall(this.env);
+    this.hallSet = group(this.env);
+    hall(this.hallSet);
     this.hero = guard(this.env, skin, skin);
     this.hero.rotation.y = -0.27;
     this.plinth = group(this.env);
@@ -118,7 +121,39 @@ export class World {
     this.homePose(0);
     this.render();
   }
+  setUniformPreview(area) {
+    if (area && !this.previewArea) {
+      this.hallSet.visible = false;
+      this.studioBackground ??= wardrobeBackdrop();
+      this.scene.background = this.studioBackground;
+      this.sun.color.set("#fff2e4");
+      this.edge.color.set("#c0e1f0");
+      this.edge.intensity = 3.5;
+      this.skyLight.groundColor.set("#90a1ab");
+    } else if (!area && this.previewArea) {
+      this.hallSet.visible = true;
+      this.edge.color.set("#e68a94");
+      this.light("#27353d", "#32424a", false);
+    }
+    this.previewArea = area;
+    this.homePose(this.time);
+    this.render();
+  }
   homePose(t) {
+    if (this.previewArea) {
+      const { center, height } = this.previewArea;
+      const span = (2.20 * this.h) / (2 * height);
+      const y = 1.02 + (center / this.h - 0.5) * span * 2;
+      this.cam.fov = 32;
+      this.cam.position.set(0, y + 0.06, span / Math.tan(T.MathUtils.degToRad(16)));
+      this.cam.lookAt(0, y, 0);
+      this.cam.updateProjectionMatrix();
+      this.hero.scale.setScalar(1);
+      this.hero.position.set(0, 0.045, 0);
+      this.hero.rotation.y = this.previewYaw;
+      this.plinth.position.x = this.heroShadow.position.x = 0;
+      return;
+    }
     const ar = this.w / this.h,
       small = ar < 0.87;
     this.cam.fov = small ? 36 : 33;

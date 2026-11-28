@@ -60,6 +60,27 @@ function panel(p, x, z, w, h) {
       "#273d44",
     );
 }
+export function wardrobeBackdrop() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 320;
+  canvas.height = 480;
+  const ctx = canvas.getContext("2d");
+  const floor = ctx.createLinearGradient(0, 0, 0, 480);
+  floor.addColorStop(0, "#24333d");
+  floor.addColorStop(0.70, "#526064");
+  floor.addColorStop(0.86, "#677071");
+  floor.addColorStop(1, "#29363d");
+  ctx.fillStyle = floor;
+  ctx.fillRect(0, 0, 320, 480);
+  const softbox = ctx.createRadialGradient(130, 175, 8, 130, 175, 235);
+  softbox.addColorStop(0, "rgba(181,201,201,.45)");
+  softbox.addColorStop(1, "rgba(181,201,201,0)");
+  ctx.fillStyle = softbox;
+  ctx.fillRect(0, 0, 320, 480);
+  const texture = new T.CanvasTexture(canvas);
+  texture.colorSpace = T.SRGBColorSpace;
+  return texture;
+}
 export function hall(p) {
   const a = group(p);
   box(a, 0, -0.2, 0, 38, 0.35, 42, "#405159");

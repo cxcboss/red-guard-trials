@@ -1,3 +1,5 @@
+import { uniforms } from "./uniforms.js";
+
 const definitions = [
   ["tutorial", "高台训练", "沙地操场", "tutorial", 3, 0],
   ["bridge", "玻璃桥", "镜廊剧场", "regular", 7, 10],
@@ -57,8 +59,10 @@ export function levelForRun(data, id = data.selected) {
   return { ...level, goal: Math.min(33, level.goal + wins) };
 }
 export function isLevelAvailable(data, id) {
+  if (!Number.isInteger(id)) return false;
   const level = levels[id];
   if (!level) return false;
+  if (data.freePlay) return true;
   if (id === 0 || id === data.resumeId || data.completed[id]) return true;
   if (level.group === "regular") return id <= Math.min(4, data.regularRounds + 1) && data.resumeId > 0;
   if (level.group === "hardcore") return data.regularRounds >= 3 || data.unlocked === level.id;
@@ -101,26 +105,31 @@ function migrateLegacy(data, old) {
   data.unlocked = reached >= 14 ? 8 : 0;
   data.selected = legacyEntries[integer(old.selected)] ?? data.resumeId;
 }
-export function normalizeProgress(raw) {
+export function normalizeProgress(raw, { freePlay = false } = {}) {
   const input = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
   const data = Object.assign(JSON.parse(JSON.stringify(defaults)), input);
   data.settings = { ...defaults.settings, ...input.settings };
+  data.freePlay = freePlay;
   if (input.schema !== 2) migrateLegacy(data, input);
   data.schema = 2;
   data.regularRounds = integer(data.regularRounds);
   if (!data.completed || typeof data.completed !== "object" || Array.isArray(data.completed)) data.completed = {};
   if (![0, ...regular.map((level) => level.id)].includes(data.resumeId)) data.resumeId = 0;
+  if (freePlay) data.owned = uniforms.map((_, index) => index);
+  if (!Array.isArray(data.owned)) data.owned = [0];
+  if (!Number.isInteger(data.skin) || !uniforms[data.skin] || !data.owned.includes(data.skin)) data.skin = 0;
   syncUnlocked(data);
   if (!isLevelAvailable(data, data.selected)) data.selected = data.resumeId;
   return data;
 }
-export function load(storage = globalThis.localStorage) {
+export function load(storage = globalThis.localStorage, options) {
   let raw;
   try { raw = JSON.parse(storage.getItem(key)); } catch {}
-  return normalizeProgress(raw);
+  return normalizeProgress(raw, options);
 }
 export function save(data, storage = globalThis.localStorage) {
-  try { storage.setItem(key, JSON.stringify(data)); } catch {}
+  const { freePlay, ...progress } = data;
+  try { storage.setItem(key, JSON.stringify(progress)); } catch {}
 }
 export const missions = [
   {

@@ -5,10 +5,10 @@ import maleHead from "./male-portrait.json" with { type: "json" };
 import femaleHead from "./female-portrait.json" with { type: "json" };
 import dollHair from "./doll-hair.json" with { type: "json" };
 import handShape from "./hands.json" with { type: "json" };
+import { uniforms } from "../uniforms.js";
 
 // Body surfaces, hair, wardrobe shaders and animation are authored for this game.
 // Head / hand topology is fitted from the CC0 MakeHuman core mesh. Sources and file layout are in SOURCES.md.
-export const suits = ["#f50768", "#664394", "#2b7784"];
 const geometries = new Map();
 const materials = new Map();
 const smooth = T.MathUtils.smoothstep;
@@ -298,14 +298,15 @@ function geometry(kind, variant, low = false) {
     weights = new Float32Array(count * 4);
   const handFlex =
     kind === "runner" && !low ? new Float32Array(count * 3) : null;
+  const uniform = uniforms[variant] || uniforms[0];
   const palette = (
     isGuard
       ? [
           "#fff",
-          suits[variant] || suits[0],
-          suits[variant] || suits[0],
+          uniform.coat,
+          uniform.trousers || uniform.coat,
           "#24242b",
-          suits[variant] || suits[0],
+          uniform.hood || uniform.coat,
           "#2a2831",
         ]
       : [
@@ -321,7 +322,7 @@ function geometry(kind, variant, low = false) {
   palette[11] = new T.Color("#352632");
   palette[12] = new T.Color("#71656b");
   palette[14] = new T.Color(isGuard ? "#4e4b52" : "#c0c3b4");
-  palette[15] = new T.Color(isGuard ? suits[variant] || suits[0] : "#327368");
+  palette[15] = new T.Color(isGuard ? uniform.coat : "#327368");
   palette[15].multiplyScalar(0.67);
   palette[16] = palette[15].clone().multiplyScalar(1.12);
   const tone = [1, 0.96, 0.88, 1.03][variant % 4];
@@ -416,6 +417,15 @@ function geometry(kind, variant, low = false) {
 
 // Pattern coordinates are bind-pose coordinates. Weave, zipper, side tape and face grille remain attached
 // as the cloth deforms. Derivative filtering drops the fine detail cleanly when a character is far away.
+const maskMarks = {
+  ring: "float insignia=stroke(length(d)-.021,.0015);",
+  triangle: "float side=max(abs(d.x)*.866+d.y*.50,-d.y);float insignia=stroke(side-.013,.0016);",
+  square: "float insignia=stroke(max(abs(d.x),abs(d.y))-.021,.0017);",
+  chevrons: `float v=d.y+.72*abs(d.x);
+    float insignia=max(stroke(v-.014,.0022),stroke(v+.001,.0022))*stripe(d.x,-.020,.020);`,
+  diamond: `float insignia=max(stroke(abs(d.x)+abs(d.y)*.83-.019,.0019),
+    stroke(d.x,.0012)*stripe(d.y,-.007,.007));`,
+};
 function finishMaterial(kind, mark = 0, detail = 0) {
   const key = kind + mark + (detail ? "distance" : "near");
   if (materials.has(key)) return materials.get(key);
@@ -424,7 +434,11 @@ function finishMaterial(kind, mark = 0, detail = 0) {
     roughness: 0.84,
   });
   mat.customProgramCacheKey = () => key;
+  const uniform = uniforms[mark] || uniforms[0];
+  const frost = kind === "guard" && uniform.emblem === "chevrons";
+  const gold = kind === "guard" && uniform.emblem === "diamond";
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uniformTrim = { value: new T.Color(uniform.trim || "#b1b6b3") };
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
@@ -440,6 +454,7 @@ function finishMaterial(kind, mark = 0, detail = 0) {
         `#include <common>
        varying float vRegion;
        varying vec3 vBind;
+       uniform vec3 uniformTrim;
        float clothSquare(float v){return v*v;}\n       float fold(vec3 p,float region){
          float ax=abs(p.x);
          if(region<1.5){
@@ -501,6 +516,21 @@ function finishMaterial(kind, mark = 0, detail = 0) {
              diffuseColor.rgb+=stitching*.016;`
                : ""
            }
+           ${frost ? `float yoke=smoothstep(.738,.744,p.y+.18*min(ax,.14))*(1.-smoothstep(.20,.22,ax));
+             diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.070,.142,.167),yoke*.9);
+             float armband=stripe(ax,.199,.227)*smoothstep(.699,.726,p.y);
+             diffuseColor.rgb=mix(diffuseColor.rgb,uniformTrim,armband);
+             float seam=stroke(p.y+.18*min(ax,.14)-.739,.0014)*(1.-smoothstep(.18,.20,ax));
+             diffuseColor.rgb=mix(diffuseColor.rgb,uniformTrim,seam);` : ""}
+           ${gold ? `float diagonal=p.y-.695-.35*p.x;
+             float sash=stripe(diagonal,-.012,.012)*front*(1.-smoothstep(.10,.12,ax));
+             diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.011,.014,.018),sash*.80);
+             float edging=stroke(abs(diagonal)-.011,.0019)*front*(1.-smoothstep(.10,.12,ax));
+             float bands=max(stripe(ax,.322,.332),stripe(ax,.339,.343))*smoothstep(.69,.725,p.y);
+             float back=(1.-smoothstep(-.050,-.015,p.z))*(1.-smoothstep(.10,.13,ax));
+             float yokeLine=stroke(abs(p.y-.736-.29*ax)-.004,.0015);
+             float crest=stroke(ax+.80*abs(p.y-.695)-.022,.0019);
+             diffuseColor.rgb=mix(diffuseColor.rgb,uniformTrim,max(max(edging,bands),max(yokeLine,crest)*back));` : ""}
            ${
              kind === "runner"
                ? `float tape=stroke(p.z+.009,.0055)*smoothstep(.099,.127,ax)*smoothstep(.749,.775,p.y);
@@ -515,6 +545,8 @@ function finishMaterial(kind, mark = 0, detail = 0) {
                : `float sideSeam=stroke(p.z+.008,.0012)*smoothstep(.070,.089,ax);diffuseColor.rgb*=1.-.23*sideSeam;`
            }
            diffuseColor.rgb*=1.-.16*stripe(p.y,.078,.094);
+           ${gold || frost ? `float trouserTape=stroke(p.z+.007,.0021)*smoothstep(.070,.09,ax);
+             diffuseColor.rgb=mix(diffuseColor.rgb,uniformTrim,trouserTape*.86);` : ""}
          }else{
            float seam=stroke(p.x,.0012)*(1.-smoothstep(-.066,-.02,p.z));
            diffuseColor.rgb*=1.-.22*seam;
@@ -538,14 +570,8 @@ function finishMaterial(kind, mark = 0, detail = 0) {
          float jaw=stroke(p.y-(.897+.12*ax),.00095);
          diffuseColor.rgb*=1.-jaw*.73;
          vec2 d=vec2(p.x,p.y-.942);
-         ${
-           mark === 2
-             ? "float insignia=stroke(max(abs(d.x),abs(d.y))-.021,.0017);"
-             : mark === 0
-               ? "float insignia=stroke(length(d)-.021,.0015);"
-               : "float side=max(abs(d.x)*.866+d.y*.50,-d.y);float insignia=stroke(side-.013,.0016);"
-         }
-         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.44,.46,.45),insignia);
+         ${maskMarks[uniform.emblem]}
+         diffuseColor.rgb=mix(diffuseColor.rgb,uniformTrim,insignia);
        }else if(vRegion>7.5 && vRegion<8.5){
          float angle=atan(p.x,p.z+.006);float lengthwise=(p.y-.86)*7.;
          float flow=angle+.35*sin(angle+.3)*lengthwise+.38*lengthwise*lengthwise;
@@ -984,6 +1010,15 @@ export function buildCharacter(
   wrapper.userData.anchors = rig.anchors;
   parent.add(wrapper);
   return rig;
+}
+export function setGuardUniform(wrapper, index) {
+  const rig = wrapper?.userData.guardRig;
+  if (!rig || !uniforms[index]) return;
+  for (const mesh of rig.meshes) {
+    const detail = mesh.userData.detail;
+    mesh.geometry = geometry("guard", index, detail);
+    mesh.material = finishMaterial("guard", index, detail);
+  }
 }
 export function makeCharacterOutline(person, material) {
   return person.rig.meshes.map((m) => {

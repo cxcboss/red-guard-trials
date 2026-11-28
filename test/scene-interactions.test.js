@@ -1,13 +1,37 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Group } from "three";
-import { prepareStop, markEscape, moveOnLight } from "../src/light-movement.js";
+import { prepareGreen, prepareStop, markEscape, moveOnLight } from "../src/light-movement.js";
 import { SugarTin } from "../src/sugar-tin.js";
 import { Round } from "../src/round.js";
 
 function person() {
   return { g: new Group(), proLevel: 1, phase: 0, runSpeed: 0 };
 }
+test("绿灯后每人独立起跑，再次绿灯前保留急停姿态", () => {
+  const fast = person(), slow = person();
+  slow.proLevel = 0.8;
+  prepareGreen(fast, () => 0);
+  prepareGreen(slow, () => 1);
+  assert.equal(moveOnLight(fast, { red: false }, 0.24), "run");
+  assert.equal(moveOnLight(slow, { red: false }, 0.24), "idle");
+  assert.equal(slow.g.position.x, 0);
+  prepareStop(fast, () => 0.5);
+  prepareGreen(fast, () => 1);
+  assert.equal(moveOnLight(fast, { red: false }, 0.5), "freeze");
+  assert.equal(moveOnLight(fast, { red: false }, 0.6), "run");
+});
+test("逃跑选手到达目的地即换方向，剩余随机等待时间不会让人站住", () => {
+  const p = person();
+  markEscape(p, 8, () => 0);
+  p.waypointAge = 4;
+  p.waypointX = 0.01;
+  p.waypointZ = 0;
+  moveOnLight(p, { red: true }, 1 / 60, () => 0.75);
+  assert.equal(p.waypointAge, 4.25);
+  assert.ok(p.waypointX > 4);
+  assert.ok(p.g.position.z < 0);
+});
 test("首轮红灯先制动，红标和普通人都可以在原地保持急停姿态", () => {
   const p = person();
   for (let i = 0; i < 200; i++) moveOnLight(p, { red: false }, 1 / 60);

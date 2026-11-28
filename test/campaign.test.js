@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isLevelAvailable, levels, normalizeProgress, recordStageWin } from "../src/campaign.js";
+import { isLevelAvailable, levels, load, normalizeProgress, recordStageWin, save } from "../src/campaign.js";
+import { equipUniform } from "../src/progression.js";
+import { uniforms } from "../src/uniforms.js";
 import { bridgeFrame, bridgePanel, contestantSpawns, makeBridgePlan } from "../src/staging.js";
 
 test("四项主线循环，额外玩法和已过关卡返回主线所在位置", () => {
@@ -35,6 +37,37 @@ test("旧15项存档合并同玩法成绩，保留选中硬核、装备和故事
   assert.equal(early.resumeId, 2);
   assert.equal(early.regularRounds, 1);
   assert.deepEqual(normalizeProgress(JSON.parse(JSON.stringify(state))), state);
+});
+
+test("网页新玩家直接选择九种玩法与五套免费皮肤，重开保留选择和真实成绩", () => {
+  const store = new Map();
+  const local = { getItem: (k) => store.get(k), setItem: (k, v) => store.set(k, v) };
+  const access = { freePlay: true };
+  const data = load(local, access);
+  assert.equal(levels.length, 9);
+  assert.equal(uniforms.length, 5);
+  assert.ok(levels.every(({ id }) => isLevelAvailable(data, id)));
+  assert.deepEqual(data.completed, {});
+  for (const id of data.owned) {
+    assert.equal(equipUniform(data, id), true);
+    assert.equal(data.skin, id);
+    assert.equal(data.coins, 0);
+  }
+  assert.equal(equipUniform(data, 5), false);
+  data.selected = 8;
+  save(data, local);
+  const reloaded = load(local, access);
+  assert.equal(reloaded.selected, 8);
+  assert.equal(reloaded.skin, 4);
+  assert.equal(reloaded.resumeId, 0);
+  assert.deepEqual(reloaded.completed, {});
+  const veteran = normalizeProgress({ schema: 2, coins: 259, selected: 4, skin: 2,
+    owned: [0, 2], completed: { 1: { wins: 3, time: 22 } } }, access);
+  assert.deepEqual(veteran.owned, [0, 1, 2, 3, 4]);
+  assert.equal(veteran.skin, 2);
+  assert.equal(veteran.selected, 4);
+  assert.equal(veteran.coins, 259);
+  assert.deepEqual(veteran.completed, { 1: { wins: 3, time: 22 } });
 });
 
 test("桥上队列逐排跳跃，后续选手走安全一侧，最后两人到对岸", () => {

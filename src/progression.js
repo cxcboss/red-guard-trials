@@ -1,4 +1,5 @@
 import { missions, recordStageWin } from "./campaign.js";
+import { uniforms } from "./uniforms.js";
 
 export function settleRound(data, round, win) {
   const level = round.level;
@@ -34,7 +35,7 @@ export function purchaseUpgrade(data, key) {
 }
 
 export function equipUniform(data, index) {
-  if (!Number.isInteger(index) || index < 0 || index > 2) return false;
+  if (!Number.isInteger(index) || !uniforms[index]) return false;
   if (!data.owned.includes(index)) {
     const cost = index * 150;
     if (data.coins < cost) return false;

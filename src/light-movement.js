@@ -6,6 +6,11 @@ const turn = (angle, goal, limit) => {
   return angle + clamp(difference, -limit, limit);
 };
 
+export function prepareGreen(person, random = Math.random) {
+  person.startDelay = (0.1 + 0.9 * random()) / person.proLevel;
+  person.runSpeed = 0;
+  person.runAway = false;
+}
 export function prepareStop(person, random = Math.random) {
   person.stopDelay = (random() * 0.1) / person.proLevel;
   person.stopVariant = Math.floor(random() * 3);
@@ -26,12 +31,19 @@ export function moveOnLight(person, round, dt, random = Math.random) {
         return "freeze";
       }
     }
-  } else person.runAway = false;
+  } else if (person.startDelay > 0) {
+    const step = Math.min(dt, person.startDelay);
+    person.startDelay -= step;
+    dt -= step;
+    if (dt === 0) return person.stopVariant === undefined ? "idle" : "freeze";
+  }
   let dx = -1,
     dz = 0.04 * Math.sin(person.phase);
   if (person.runAway) {
     person.waypointAge -= dt;
-    if (person.waypointAge <= 0) {
+    const atDestination =
+      Math.hypot(person.waypointX - pos.x, person.waypointZ - pos.z) <= 0.04;
+    if (person.waypointAge <= 0 || atDestination) {
       // The Android NavMesh picks a new destination every 2–5 s. These bounds
       // map its random X/Z range to the authored portrait court.
       person.waypointAge = 2 + 3 * random();

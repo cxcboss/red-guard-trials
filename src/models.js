@@ -2,7 +2,7 @@ import * as T from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 import { dollHand, dollPortrait } from "./characters/mesh.js";
-export { suits, makeCharacterOutline } from "./characters/mesh.js";
+export { makeCharacterOutline, setGuardUniform } from "./characters/mesh.js";
 export {
   guard,
   runner,

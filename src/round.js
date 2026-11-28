@@ -1,6 +1,6 @@
 import { hints, levelForRun } from "./campaign.js";
 import { SugarTin } from "./sugar-tin.js";
-import { markEscape, prepareStop } from "./light-movement.js";
+import { markEscape, prepareGreen, prepareStop } from "./light-movement.js";
 import { advanceFlight } from "./shot-camera.js";
 import { makeBridgePlan, bridgeFrame } from "./staging.js";
 
@@ -83,6 +83,9 @@ export class Round {
     this.hitPoint = null;
     this.waitingStart = level.type === "tutorial";
     world.setup(level, data.skin);
+    if (level.type === "light") {
+      for (const person of world.people) prepareGreen(person);
+    }
     if (level.type === "sugar") {
       const pool = [...world.people];
       for (let i = 0; i < Math.floor((world.people.length * 3) / 4); i++) {
@@ -508,6 +511,11 @@ export class Round {
     this.phase = 0;
     this.lightPhaseIndex++;
     this.lightSpeed = Math.min(2, this.lightSpeed * 1.08);
+    if (duty) {
+      for (const person of this.world.people) {
+        if (!person.dead && !person.escaped) prepareGreen(person);
+      }
+    }
     this.sound.play("green", this.lightSpeed);
     this.targets();
   }

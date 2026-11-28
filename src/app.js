@@ -9,7 +9,8 @@ import {
   missions,
   isLevelAvailable,
 } from "./campaign.js";
-import { suits } from "./models.js";
+import { setGuardUniform } from "./models.js";
+import { uniforms } from "./uniforms.js";
 import {
   settleRound,
   purchaseUpgrade,
@@ -23,7 +24,7 @@ const groups = {
   hardcore: "硬核挑战",
 };
 const $ = (s) => document.getElementById(s),
-  data = load(),
+  data = load(globalThis.localStorage, { freePlay: true }),
   sound = new Sound(data.settings);
 let world,
   round,
@@ -40,6 +41,12 @@ const icons = {
   coin: "M12 2 L21 7 V17 L12 22 L3 17 V7 Z M12 6 L17.5 9 V15 L12 18 L6.5 15 V9 Z",
   grid: "M3 3 H10 V10 H3 Z M14 3 H21 V10 H14 Z M3 14 H10 V21 H3 Z M14 14 H21 V21 H14 Z",
   case: "M3 7 H21 V20 H3 Z M8 7 V4 H16 V7 M3 12 H21 M10 12 V15 H14 V12",
+  hanger: "M9 6.7 A3 3 0 1 1 13.7 9.2 L12 10.5 V12 L21 17.4 Q22 19 20 19 H4 Q2 19 3 17.4 L10 13.2",
+  ring: "M19.5 12 A7.5 7.5 0 1 1 4.5 12 A7.5 7.5 0 1 1 19.5 12",
+  triangle: "M12 3.5 L21 19.5 H3 Z",
+  square: "M5 5 H19 V19 H5 Z",
+  chevrons: "M4 12 L12 6 L20 12 M4 18 L12 12 L20 18",
+  diamond: "M12 2.5 L20 12 L12 21.5 L4 12 Z M12 9 V15",
   list: "M9 5 H21 M9 12 H21 M9 19 H21 M3 5 H4 M3 12 H4 M3 19 H4",
   pause: "M8 5 V19 M16 5 V19",
 };
@@ -153,6 +160,8 @@ function row(title, detail, control) {
 function show(key, title, html) {
   if (!page) previousFocus = document.activeElement;
   page = key;
+  $("overlay").dataset.page = key;
+  $("stage").classList.toggle("fitting", key === "skins");
   $("sheet-title").textContent = title;
   $("sheet-body").innerHTML = html;
   $("close").hidden = key === "result";
@@ -163,6 +172,10 @@ function show(key, title, html) {
   $("sheet").focus({ preventScroll: true });
 }
 function closeSheet(focus = true) {
+  if (page === "skins") {
+    world.setUniformPreview(null);
+    $("stage").classList.remove("fitting");
+  }
   page = "";
   $("overlay").hidden = true;
   $("home").inert = false;
@@ -216,7 +229,53 @@ function showSettings(inGame = false) {
       btn("home", "返回大厅", "secondary");
   show(inGame ? "pause" : "settings", inGame ? "游戏已暂停" : "设置", body);
 }
+function fitUniformPreview() {
+  if (page !== "skins") return;
+  const preview = $("skin-turn").getBoundingClientRect();
+  const top = preview.top - $("stage").getBoundingClientRect().top;
+  world.setUniformPreview({ center: top + preview.height / 2, height: Math.max(1, preview.height) });
+}
+function openSkins() {
+  const options = uniforms.map((uniform, index) =>
+    `<button class="skin-option" data-action="skin-${index}" aria-label="${uniform.name}"
+        aria-pressed="${data.skin === index}" style="--cloth:${uniform.coat};--thread:${uniform.trim || "#e7e4da"}">
+        <span class="fabric"><i data-icon="${uniform.emblem}"></i></span>
+        <span>${uniform.short}</span>
+      </button>`,
+  ).join("");
+  show("skins", "守卫皮肤", `
+    <div id="skin-turn" tabindex="0" role="group" aria-label="守卫模型，左右拖动或按左右方向键旋转">
+      <span aria-hidden="true">左右拖动旋转</span>
+    </div>
+    <div class="skin-tray">
+      <div class="skin-selection"><strong id="skin-name" aria-live="polite">${uniforms[data.skin].name}</strong><span>已穿戴</span></div>
+      <div class="skin-options" role="group" aria-label="选择皮肤">${options}</div>
+    </div>`);
+  world.previewYaw = -0.22;
+  paintIcons();
+  fitUniformPreview();
+  const surface = $("skin-turn");
+  let active = null, lastX = 0;
+  surface.onpointerdown = (e) => {
+    if (active !== null || e.button !== 0) return;
+    active = e.pointerId;
+    lastX = e.clientX;
+    surface.setPointerCapture(active);
+  };
+  surface.onpointermove = (e) => {
+    if (active !== e.pointerId) return;
+    world.previewYaw += (e.clientX - lastX) * Math.PI * 2 / world.w;
+    lastX = e.clientX;
+  };
+  surface.onlostpointercapture = () => { active = null; };
+  surface.onkeydown = (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    world.previewYaw += (e.key === "ArrowLeft" ? -1 : 1) * Math.PI / 9;
+  };
+}
 function openPage(k) {
+  if (k === "skins") return openSkins();
   if (k === "levels") {
     const items = Object.entries(groups)
       .map(
@@ -227,27 +286,18 @@ function openPage(k) {
           levels
             .filter((l) => l.group === key)
             .map((l) => {
-              const locked = !isLevelAvailable(data, l.id),
-                won = data.completed[l.id];
+              const won = data.completed[l.id];
               return (
                 '<button class="list-row ' +
                 (l.id === data.selected ? "selected" : "") +
                 '" data-action="level-' +
                 l.id +
-                '" ' +
-                (locked ? "disabled" : "") +
-                '><span class="num">' +
+                '"><span class="num">' +
                 String(l.id + 1).padStart(2, "0") +
                 "</span><strong>" +
                 l.name +
                 "</strong><em>" +
-                (locked
-                  ? "未解锁"
-                  : l.id === data.selected
-                    ? "已选择"
-                    : won
-                      ? "已完成"
-                      : "可挑战") +
+                (l.id === data.selected ? "已选择" : won ? "已完成" : "可挑战") +
                 "</em></button>"
               );
             })
@@ -256,7 +306,7 @@ function openPage(k) {
       .join("");
     show(
       k,
-      "关卡　" + Object.keys(data.completed).length + " / " + levels.length,
+      "选择关卡",
       items,
     );
   } else if (k === "gear") {
@@ -281,24 +331,6 @@ function openPage(k) {
         ),
       );
     }
-    body += '<h3 class="section-title">制服</h3>';
-    ["绯红圆环", "暮紫三角", "深海方块"].forEach((name, i) => {
-      const owned = data.owned.includes(i),
-        price = i * 150;
-      body += row(
-        '<span class="swatch" style="background:' +
-          suits[i] +
-          '"></span>' +
-          name,
-        "",
-        btn(
-          "skin-" + i,
-          data.skin === i ? "已装备" : owned ? "穿戴" : price + " 币",
-          undefined,
-          data.skin === i || (!owned && data.coins < price),
-        ),
-      );
-    });
     body +=
       '<h3 class="section-title">瞄具</h3>' +
       row(
@@ -357,7 +389,14 @@ function action(name) {
   if (type === "up") {
     if (purchaseUpgrade(data, id)) sound.play("coin");
   } else if (type === "skin") {
-    if (equipUniform(data, Number(id))) world.lobby(data.skin);
+    if (page !== "skins" || !equipUniform(data, Number(id))) return;
+    setGuardUniform(world.hero, data.skin);
+    $("skin-name").textContent = uniforms[data.skin].name;
+    for (const option of $("sheet-body").querySelectorAll(".skin-option"))
+      option.setAttribute("aria-pressed", option.dataset.action === name);
+    save(data);
+    world.render();
+    return;
   } else if (type === "sight") data.sight = 1 - data.sight;
   else if (type === "claim" && claimReward(data, id)) sound.play("coin");
   save(data);
@@ -455,7 +494,8 @@ function wire() {
   window.addEventListener("resize", () => {
     world.resize();
     round?.resize();
-    if (!round) world.homePose(0);
+    if (page === "skins") fitUniformPreview();
+    else if (!round) world.homePose(0);
   });
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
@@ -476,7 +516,7 @@ function wire() {
     }
     if (e.key === "Tab" && page) {
       const focusable = Array.from(
-        $("sheet").querySelectorAll("button:not([disabled]),input"),
+        $("sheet").querySelectorAll('button:not([disabled]),input,[tabindex="0"]'),
       ).filter((v) => !v.hidden);
       if (!focusable.length) return;
       const first = focusable[0],
@@ -500,7 +540,7 @@ function tick(t) {
   const dt = Math.max(0, Math.min(0.07, (t - last) / 1000));
   last = t;
   if (!document.hidden) {
-    if (!page) {
+    if (!page || page === "skins") {
       if (round) round.update(dt);
       else world.update(dt, null);
     }
@@ -523,6 +563,7 @@ try {
   wire();
   paintIcons();
   home();
+  if (location.hash === "#skins" || location.hash === "#levels") openPage(location.hash.slice(1));
   $("boot").hidden = true;
   $("world").addEventListener("webglcontextlost", (e) => {
     e.preventDefault();
