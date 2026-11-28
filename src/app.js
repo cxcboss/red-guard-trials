@@ -66,6 +66,7 @@ function paintIcons() {
   });
 }
 function home(preserve = false) {
+  resetClock();
   if (round) sound.quiet();
   round = null;
   activePointer = null;
@@ -85,8 +86,9 @@ function home(preserve = false) {
     (m) => !data.claimed.includes(m.id) && m.value(data) >= m.goal,
   );
 }
-function start() {
-  sound.unlock();
+function start(automatic = false) {
+  if (automatic !== true) resetClock();
+  if (!document.hidden) sound.unlock();
   sound.play("tap");
   closeSheet(false);
   $("home").hidden = true;
@@ -131,6 +133,7 @@ function result({ win, reason }) {
     " 秒</b></div></div>" +
     btn(win ? "next" : "retry", win ? "继续执勤" : "重新挑战", "full") +
     btn("home", "返回大厅", "secondary");
+  nextRoundDelay = 3;
   show("result", l.name, body);
 }
 function btn(action, label, cls = "small-action", disabled = false) {
@@ -189,6 +192,7 @@ function closeSheet(focus = true) {
 }
 function pause() {
   if (!round || round.ending || round.ended) return;
+  resetClock();
   round.cancel();
   sound.quiet();
   activePointer = null;
@@ -370,6 +374,7 @@ function action(name) {
   sound.play("tap");
   if (name === "home") return home();
   if (name === "resume") {
+    resetClock();
     closeSheet();
     return;
   }
@@ -510,18 +515,9 @@ function wire() {
     if (page === "skins") fitUniformPreview();
     else if (!round) world.homePose(0);
   });
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      if (round && !page) pause();
-      sound.suspend();
-    } else {
-      last = performance.now();
-      if (sound.ctx) sound.unlock();
-    }
-  });
-  window.addEventListener("blur", () => {
-    if (round && !page) pause();
-  });
+  document.addEventListener("visibilitychange", syncActivity);
+  window.addEventListener("blur", syncActivity);
+  window.addEventListener("focus", syncActivity);
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (page) dismiss();
@@ -548,20 +544,80 @@ function wire() {
     }
   });
 }
-let last = performance.now();
-function tick(t) {
-  const dt = Math.max(0, Math.min(0.07, (t - last) / 1000));
-  last = t;
-  if (!document.hidden) {
-    if (!page || page === "skins") {
-      if (round) round.update(dt);
-      else world.update(dt, null);
-    }
-    sound.update(
-      page ? "pause" : round?.cinematic ? "flight" : round ? "round" : "home",
-    );
+let last = performance.now(), debt = 0, timer = 0, stopped = false;
+let nextRoundDelay = 0;
+const catchup = new MessageChannel();
+let catchupQueued = false;
+catchup.port1.onmessage = () => {
+  catchupQueued = false;
+  schedule();
+};
+function resetClock() {
+  last = performance.now();
+  debt = 0;
+}
+function autoRunning() {
+  return round && data.settings.auto && (!page || page === "result");
+}
+function advance(dt) {
+  if (page === "result" && autoRunning()) {
+    nextRoundDelay -= dt;
+    if (nextRoundDelay <= 0) start(true);
+  } else if (!page || page === "skins") {
+    if (round) round.update(dt);
+    else world.update(dt, null);
   }
-  frame = requestAnimationFrame(tick);
+}
+function tick() {
+  const now = performance.now();
+  const elapsed = Math.max(0, (now - last) / 1000);
+  last = now;
+  if (autoRunning()) {
+    debt += elapsed;
+    const step = 1 / 30;
+    const deadline = now + 16;
+    while (debt >= step && performance.now() < deadline && autoRunning()) {
+      debt -= step;
+      world.simulationOnly = document.hidden || debt >= step;
+      sound.silent = world.simulationOnly;
+      advance(step);
+    }
+    world.simulationOnly = false;
+    if (debt >= step && !catchupQueued) {
+      catchupQueued = true;
+      catchup.port2.postMessage(0);
+    }
+  } else {
+    debt = 0;
+    if (!document.hidden) advance(Math.min(0.07, elapsed));
+  }
+  sound.silent = document.hidden;
+  if (!document.hidden) sound.update(page ? "pause" : round?.cinematic ? "flight" : round ? "round" : "home");
+  armClock();
+}
+function armClock() {
+  cancelAnimationFrame(frame);
+  clearTimeout(timer);
+  if (stopped) return;
+  if (document.hidden || !document.hasFocus()) {
+    if (autoRunning()) timer = setTimeout(tick, document.hidden ? 250 : 33);
+    else if (!document.hidden) frame = requestAnimationFrame(tick);
+  } else frame = requestAnimationFrame(tick);
+}
+function schedule() {
+  if (!stopped) tick();
+}
+function syncActivity() {
+  if (document.hidden || !document.hasFocus()) {
+    if (round && !page && !data.settings.auto) pause();
+    if (document.hidden) {
+      sound.quiet();
+      sound.suspend();
+    }
+  }
+  if (!document.hidden && sound.ctx) sound.unlock();
+  if (!autoRunning()) resetClock();
+  schedule();
 }
 function failed(message) {
   $("boot").hidden = false;
@@ -580,11 +636,12 @@ try {
   $("boot").hidden = true;
   $("world").addEventListener("webglcontextlost", (e) => {
     e.preventDefault();
-    cancelAnimationFrame(frame);
+    stopped = true;
+    armClock();
     sound.suspend();
     failed("图形画面已中断，进度已保存在本机。");
   });
-  frame = requestAnimationFrame(tick);
+  armClock();
 } catch (e) {
   console.error(e);
   failed("无法初始化三维画面，请使用支持 WebGL 2 的浏览器。");

@@ -831,3 +831,5 @@ input[type="range"] {
   .skin-selection strong { font-size: 16px; }
   .fabric { height: 26px; }
 }
+
+#instruction:empty { display: none; }

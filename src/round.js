@@ -267,7 +267,7 @@ export class Round {
     this.cool = this.level.type === "bonus" ? 0.1 : 0.48;
     w.kick = 1;
     w.fireEffect();
-    if (this.data.settings.vibrate && typeof navigator !== "undefined")
+    if (!this.data.settings.auto && this.data.settings.vibrate && typeof navigator !== "undefined")
       navigator.vibrate?.(24);
     if (
       this.firstHead &&
@@ -670,6 +670,7 @@ export class Round {
     this.ui();
   }
   ui() {
+    if (this.world.simulationOnly) return;
     const k = this.level.type;
     const set = this.writeHud;
     if (this.cinematic) {
@@ -729,7 +730,7 @@ export class Round {
     set(
       "instruction",
       this.data.settings.auto
-        ? "自动玩已开启"
+        ? ""
         : this.holding && !["trace", "run", "bonus"].includes(k)
           ? "拖动微调 · 松手开火"
           : k === "tutorial" && this.shots === 0
@@ -739,6 +740,7 @@ export class Round {
     set("callout", this.noteTime > 0 ? this.note : "");
   }
   draw() {
+    if (this.world.simulationOnly) return;
     const c = this.c,
       w = this.world,
       { width: ww, height: hh } = this.overlay;

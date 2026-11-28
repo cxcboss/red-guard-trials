@@ -1,0 +1,27 @@
+name: Windows 后台自动玩
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  background:
+    runs-on: windows-latest
+    timeout-minutes: 7
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, edge]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 切换真实标签页，检查后台过关与暂停
+        shell: pwsh
+        run: |
+          $env:GAME_BROWSER = if ('${{ matrix.browser }}' -eq 'edge') {
+            "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          } else {
+            "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
+          }
+          Start-Process python -ArgumentList '-m','http.server','18437','--bind','127.0.0.1' -WindowStyle Hidden
+          node scripts/check-background.mjs

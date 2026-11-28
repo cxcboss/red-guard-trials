@@ -86,23 +86,28 @@ export function bridgeFrame(plan, contestant, age) {
   const stop = plan.stops[contestant];
   const escapes = stop == null;
   const finalRow = escapes ? bridgeRows : stop;
-  const hopTime = 0.67;
+  const hopTime = 29 / 30;
   const elapsed = Math.max(0, age - 0.18);
   const row = Math.min(finalRow, Math.floor(elapsed / hopTime));
   const fraction = Math.min(1, Math.max(0, elapsed / hopTime - row));
   const landed = elapsed >= (finalRow + 1) * hopTime;
   const active = !escapes && row === stop;
   const destination = row === bridgeRows
-    ? { x: (contestant % 2 ? 1 : -1) * 0.65, z: bridgeStartZ + bridgeRows * bridgeStride, tile: -1 }
+    ? { x: (contestant % 2 ? 1 : -1) * 0.65, z: bridgeStartZ + bridgeRows * bridgeStride - 0.65, tile: -1 }
     : bridgePanel(row, active ? 1 - plan.lanes[row] : plan.lanes[row]);
   const from = row ? bridgePanel(row - 1, plan.lanes[row - 1]) : { x: 0, z: bridgeQueue()[1] };
   // Compress the knees before takeoff and hold the landing briefly before the next hop.
-  const jump = Math.min(1, Math.max(0, (fraction - 0.1) / 0.82));
+  const jump = Math.min(1, Math.max(0, (fraction - 0.21) / 0.59));
   const travel = jump * jump * (3 - 2 * jump);
+  const fromHeight = row === 0 ? 0.0405 : -0.035;
+  const toHeight = row === bridgeRows ? 0 : -0.035;
   return {
     x: from.x + (destination.x - from.x) * travel,
     z: from.z + (destination.z - from.z) * travel,
-    y: 4 * 0.94 * jump * (1 - jump),
+    y: 4 * 0.79 * jump * (1 - jump),
+    surfaceY: fromHeight + (toHeight - fromHeight) * travel,
+    phase: fraction,
+    heading: Math.atan2(destination.x - from.x, destination.z - from.z),
     tile: destination.tile,
     row,
     jump,
@@ -137,4 +142,35 @@ export function cookiePath() {
   const fromTip = path.slice(2).concat(path.slice(0, 2));
   fromTip.push(fromTip[0]);
   return fromTip;
+}
+
+// Resolve overlapping body footprints after navigation. Stopped contestants keep their mark.
+export function separateRunners(people, fixed) {
+  const clearance = 0.57;
+  for (let pass = 0; pass < 3; pass++) {
+    let adjusted = false;
+    for (let i = 0; i < people.length; i++) {
+      const a = people[i];
+      if (a.dropped) continue;
+      for (let j = i + 1; j < people.length; j++) {
+        const b = people[j];
+        if (b.dropped) continue;
+        const pa = a.g.position, pb = b.g.position;
+        const dx = pa.x - pb.x, dz = pa.z - pb.z;
+        const squared = dx * dx + dz * dz;
+        if (squared >= clearance * clearance) continue;
+        const moveA = a.canSidestep && !a.dead && a !== fixed;
+        const moveB = b.canSidestep && !b.dead && b !== fixed;
+        if (!moveA && !moveB) continue;
+        const distance = Math.sqrt(squared);
+        const shift = (clearance - distance) / (moveA && moveB ? 2 : 1);
+        const x = distance ? dx / distance : 1;
+        const z = distance ? dz / distance : 0;
+        if (moveA) { pa.x += x * shift; pa.z += z * shift; }
+        if (moveB) { pb.x -= x * shift; pb.z -= z * shift; }
+        adjusted = true;
+      }
+    }
+    if (!adjusted) break;
+  }
 }

@@ -511,6 +511,33 @@ function hang(r, time, phase) {
     palm(r, s, -s * 0.52, 0.78, 0.32, s * 0.15, 0.16, -0.92);
   }
 }
+// A bound starts on the rear foot and lands on the opposite one.
+function bridgeBound(r, t, lead) {
+  const load = bell(t, 0, 0.12, 0.26);
+  const drive = bell(t, 0.04, 0.34, 0.82);
+  const trail = bell(t, 0.22, 0.57, 0.99);
+  const catchStep = bell(t, 0.75, 0.87, 1);
+  spine(r, {
+    hipY: 0.467 - 0.047 * load + 0.014 * drive - 0.065 * catchStep,
+    hipX: lead * (0.024 * catchStep - 0.022 * load),
+    lean: 0.09 + 0.13 * load + 0.12 * catchStep,
+    twist: lead * 0.14 * drive, roll: lead * 0.04 * drive,
+    nod: 0.07 * catchStep,
+  });
+  clavicles(r, 0.07 * drive, 0.04);
+  for (const side of [-1, 1]) {
+    const forward = side === lead;
+    const lift = forward ? 0.183 * drive : 0.144 * trail;
+    const stride = forward ? 0.171 * drive + 0.087 * catchStep : -0.182 * trail;
+    bootTarget(r, side, side * 0.066, 0.081 + lift, stride,
+      forward ? -0.16 * drive : 0.65 * trail);
+    const swing = side === -lead ? 1 : -1;
+    armTarget(r, side, side * (0.145 + 0.024 * drive),
+      0.51 + (swing > 0 ? 0.19 : 0.06) * drive,
+      0.038 + swing * (0.17 * drive + 0.065 * catchStep),
+      side * 0.202, 0.64, -0.066);
+  }
+}
 function leap(r, t, mode) {
   const take = bell(t, 0, 0.15, 0.28),
     apex = bell(t, 0.19, 0.51, 0.79),
@@ -700,12 +727,12 @@ function holdProp(r, time, aim, recoil, reload, pitch = 0) {
   g.quaternion.setFromRotationMatrix(basis);
   g.rotateX(-0.24 * changing);
   g.position.set(
-    mix(0.023, -0.055, aim) + 0.025 * changing,
+    mix(0.023, -0.094, aim) + 0.025 * changing,
     mix(field ? 0.636 : 0.636, 0.806, aim) +
       0.0022 * breath -
       0.035 * changing +
       0.007 * recoil,
-    mix(field ? 0.139 : 0.155, 0.158, aim) - 0.018 * recoil + 0.01 * changing,
+    mix(field ? 0.168 : 0.155, 0.250, aim) - 0.008 * recoil + 0.01 * changing,
   );
   g.scale.set(field ? 0.81 : 0.87, 0.79, 0.87);
   for (const s of [-1, 1]) {
@@ -810,6 +837,7 @@ export function updateRunnerPose(
   else if (mode === "hang") hang(r, time, phase);
   else if (["sugar", "kneel", "cry", "sad"].includes(mode))
     kneel(r, time, phase, mode);
+  else if (mode === "bound") bridgeBound(r, clamp(jump, 0, 1), side);
   else if (["jump", "airfall", "land", "roll"].includes(mode)) {
     const u =
       mode === "land"

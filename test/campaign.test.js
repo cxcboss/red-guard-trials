@@ -82,7 +82,7 @@ test("桥上队列逐排跳跃，后续选手走安全一侧，最后两人到�
     assert.equal(stopped.y, 0);
   }
   const previousRow = plan.stops[0];
-  assert.equal(bridgeFrame(plan, 1, 0.18 + (previousRow + 0.98) * 0.67).tile, bridgePanel(previousRow, plan.lanes[previousRow]).tile);
+  assert.equal(bridgeFrame(plan, 1, 0.18 + (previousRow + 0.98) * (29 / 30)).tile, bridgePanel(previousRow, plan.lanes[previousRow]).tile);
   assert.equal(bridgeFrame(plan, 7, 20).escaped, true);
   assert.equal(bridgeFrame(plan, 8, 20).escaped, true);
 });

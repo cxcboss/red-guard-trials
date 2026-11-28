@@ -89,6 +89,7 @@ export class Sound {
     s.stop(t + d + 0.01);
   }
   play(name, speed = 1) {
+    if (this.silent) return;
     const v = (...a) => this.voice(...a),
       n = (...a) => this.noise(...a);
     switch (name) {

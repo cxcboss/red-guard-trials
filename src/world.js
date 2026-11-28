@@ -16,7 +16,7 @@ import {
 } from "./models.js";
 import { field, hall, theatre, wardrobeBackdrop } from "./sets.js";
 
-import { contestantSpawns, bridgeQueue, finishLineX } from "./staging.js";
+import { contestantSpawns, bridgeQueue, finishLineX, separateRunners } from "./staging.js";
 import { breakPane } from "./glass.js";
 import { moveOnLight } from "./light-movement.js";
 import { contactAt } from "./contact.js";
@@ -216,6 +216,7 @@ export class World {
       kind === "hard" ? level.goal : undefined,
     ).entries()) {
       const p = this.person(i, x, z);
+      if (kind === "bridge") p.g.position.y = 0.049;
       p.g.rotation.y =
         kind === "rope"
           ? (-Math.sign(x) * Math.PI) / 2
@@ -250,7 +251,7 @@ export class World {
         this.ropeEnds.push(bake(part));
       }
       this.hangingRope = group(this.env);
-      tube(this.hangingRope, [0, 0, 0], [0, -6.65, 0], 0.056, "#ec5553");
+      tube(this.hangingRope, [0, 0, 0], [0, -13.65, 0], 0.056, "#ec5553");
       this.hangingRope.visible = false;
       this.knot = group(this.env);
       ball(this.knot, 0, 0, 0, 0.14, 0.08, 0.08, glow("#fa544e"), 12);
@@ -533,7 +534,7 @@ export class World {
       );
     this.people.forEach((p, i) => {
       if (state.cinematic?.contact.person === p) return;
-      const side = i % 2 ? 1 : -1;
+      let side = i % 2 ? 1 : -1;
       let mode = "idle",
         speed = 0,
         jump = 0;
@@ -552,14 +553,14 @@ export class World {
       } else if (kind === "bridge") {
         if (i === bridgeIndex && state.bridgeStep) {
           const frame = state.bridgeStep;
-          p.g.position.set(frame.x, frame.y, frame.z);
-          jump = frame.jump;
-          mode =
-            frame.ready || frame.escaped
-              ? "idle"
-              : jump < 0.94
-                ? "jump"
-                : "land";
+          p.g.position.set(frame.x, frame.surfaceY + frame.y + 0.009, frame.z);
+          p.shadow.position.y = frame.surfaceY + 0.012;
+          p.shadow.visible = frame.y < 0.35;
+          jump = frame.phase;
+          side = (frame.row + i) % 2 ? -1 : 1;
+          const turn = frame.heading - p.g.rotation.y;
+          p.g.rotation.y += Math.atan2(Math.sin(turn), Math.cos(turn)) * Math.min(1, dt * 14);
+          mode = frame.ready || frame.escaped ? "idle" : "bound";
         } else if (i > bridgeIndex) {
           const [x, z] = bridgeQueue(i - bridgeIndex);
           const gap = z - p.g.position.z;
@@ -577,7 +578,7 @@ export class World {
           team * (2.04 + (i % 2) * 0.09),
           drop,
         );
-        p.g.position.y = -drop * (0.18 + (i % 8) * 0.82);
+        p.g.position.y = -drop * (0.65 + (i % 8) * 1.78);
         p.g.position.z = lerp(p.baseZ, -6, drop);
         p.shadow.visible = !hanging;
         mode = hanging ? "hang" : "rope";
@@ -639,6 +640,7 @@ export class World {
         mode = ["walk", "idle", "kneel"][i % 3];
         if (mode === "walk") speed = 0.38;
       }
+      p.canSidestep = mode === "run" || mode === "walk";
       updateRunnerPose(p, {
         dt,
         time: p.motionTime,
@@ -654,6 +656,13 @@ export class World {
       p.shadow.position.x = p.g.position.x;
       p.shadow.position.z = p.g.position.z;
     });
+    if (["light", "hard", "bonus", "run"].includes(kind)) {
+      separateRunners(this.people, state.cinematic?.contact.person);
+      for (const person of this.people) {
+        person.shadow.position.x = person.g.position.x;
+        person.shadow.position.z = person.g.position.z;
+      }
+    }
     if (kind === "rope") {
       const drop = T.MathUtils.smoothstep(state.ropeAge, 8, 10);
       const cut = this.ropeDrop > 0;
@@ -736,6 +745,7 @@ export class World {
     this.render();
   }
   render() {
-    this.renderer.render(this.scene, this.cam);
+    if (this.simulationOnly) this.cam.updateMatrixWorld();
+    else this.renderer.render(this.scene, this.cam);
   }
 }
