@@ -12,3 +12,14 @@ export const uniforms = [
     hood: "#39363d", trim: "#edb960", emblem: "diamond",
   },
 ];
+
+// The original five slots stay free on the web and keep their existing save indices.
+export const wardrobe = [
+  ...uniforms,
+  { name: "琥珀极昼", short: "琥珀", coat: "#de6e14", trousers: "#30363d",
+    hood: "#ea8225", trim: "#fff1c7", emblem: "sun", cost: 450 },
+  { name: "青瓷夜巡", short: "青瓷", coat: "#164542", trousers: "#1d3536",
+    hood: "#183f42", trim: "#99e8c4", emblem: "peak", cost: 900 },
+  { name: "星海领航", short: "星海", coat: "#283758", trousers: "#252637",
+    hood: "#344776", trim: "#ffd484", emblem: "star", cost: 1500 },
+];

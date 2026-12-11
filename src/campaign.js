@@ -1,4 +1,4 @@
-import { uniforms } from "./uniforms.js";
+import { uniforms, wardrobe } from "./uniforms.js";
 
 const definitions = [
   ["tutorial", "高台训练", "沙地操场", "tutorial", 3, 0],
@@ -42,13 +42,13 @@ const defaults = {
   reload: 0,
   sight: 0,
   claimed: [],
-  settings: { music: true, sound: true, vibrate: true, sensitivity: 1, auto: false },
+  settings: { music: true, sound: true, vibrate: true, sensitivity: 1, auto: false, economy: false },
 };
 // Keep the original storage key so installed web players retain equipment and settings.
-const key = "red-guard-trials-v1";
+export const storageKey = "red-guard-trials-v1";
 const legacyEntries = [0, 1, 2, 3, 4, 5, 6, 7, 1, 2, 4, 3, 5, 7, 8];
 const integer = (value) => {
-  const n = Number(value);
+  const n = typeof value === 'number' || typeof value === 'string' ? Number(value) : 0;
   return Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0;
 };
 
@@ -89,6 +89,7 @@ function migrateLegacy(data, old) {
   data.completed = {};
   let highestCompleted = -1;
   for (const [entry, record] of Object.entries(old.completed || {})) {
+    if (!/^\d+$/.test(entry)) continue;
     const id = legacyEntries[entry];
     if (id === undefined || !record || typeof record !== "object") continue;
     const previous = data.completed[id];
@@ -107,29 +108,56 @@ function migrateLegacy(data, old) {
 }
 export function normalizeProgress(raw, { freePlay = false } = {}) {
   const input = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-  const data = Object.assign(JSON.parse(JSON.stringify(defaults)), input);
-  data.settings = { ...defaults.settings, ...input.settings };
+  const data = { ...JSON.parse(JSON.stringify(defaults)) };
+  for (const key of [...Object.keys(defaults), "records", "daily","tour","night"])
+    if (Object.prototype.hasOwnProperty.call(input, key)) data[key] = input[key];
+  data.settings = { ...defaults.settings };
+  for (const key of ["music", "sound", "vibrate", "auto", "economy"])
+    if (typeof input.settings?.[key] === "boolean") data.settings[key] = input.settings[key];
+  if(freePlay)for(const key of ["musicVolume","soundVolume"]){
+    if(Number.isFinite(input.settings?.[key]))data.settings[key]=Math.min(100,Math.max(0,Math.round(input.settings[key])));
+  }
+  if (Number.isFinite(input.settings?.sensitivity))
+    data.settings.sensitivity = Math.max(0.55, Math.min(1.6, input.settings.sensitivity));
   data.freePlay = freePlay;
   if (input.schema !== 2) migrateLegacy(data, input);
   data.schema = 2;
-  data.regularRounds = integer(data.regularRounds);
-  if (!data.completed || typeof data.completed !== "object" || Array.isArray(data.completed)) data.completed = {};
+  for (const field of ["coins", "shots", "hits", "regularRounds"])
+    data[field] = Math.min(999999999, integer(data[field]));
+  for (const field of ["capacity", "reload"])
+    data[field] = Math.min(3, integer(data[field]));
+  data.sight = Number(data.sight === 1);
+  data.claimed = missions.filter((m) => Array.isArray(data.claimed) && data.claimed.includes(m.id)).map((m) => m.id);
+  const completed = {};
+  for (const level of levels) {
+    const old = data.completed?.[level.id];
+    if (!old || !integer(old.wins)) continue;
+    const record = { wins: Math.min(999999999, integer(old.wins)) };
+    if (Number.isFinite(old.time) && old.time > 0) record.time = old.time;
+    if (level.type === "bonus") record.bestScore = Math.min(level.goal, integer(old.bestScore));
+    completed[level.id] = record;
+  }
+  data.completed = completed;
   if (![0, ...regular.map((level) => level.id)].includes(data.resumeId)) data.resumeId = 0;
-  if (freePlay) data.owned = uniforms.map((_, index) => index);
-  if (!Array.isArray(data.owned)) data.owned = [0];
-  if (!Number.isInteger(data.skin) || !uniforms[data.skin] || !data.owned.includes(data.skin)) data.skin = 0;
+  const available = freePlay ? wardrobe : uniforms;
+  const owned = new Set(Array.isArray(data.owned) ? data.owned : []);
+  data.owned = available.map((_,i)=>i).filter(i => i===0 || (freePlay && !available[i].cost) || owned.has(i));
+  if (!data.owned.includes(data.skin)) data.skin = 0;
   syncUnlocked(data);
   if (!isLevelAvailable(data, data.selected)) data.selected = data.resumeId;
   return data;
 }
-export function load(storage = globalThis.localStorage, options) {
+export function load(storage, options) {
   let raw;
-  try { raw = JSON.parse(storage.getItem(key)); } catch {}
+  try { raw = JSON.parse((storage ?? globalThis.localStorage).getItem(storageKey)); } catch {}
   return normalizeProgress(raw, options);
 }
-export function save(data, storage = globalThis.localStorage) {
+export function save(data, storage) {
   const { freePlay, ...progress } = data;
-  try { storage.setItem(key, JSON.stringify(progress)); } catch {}
+  try {
+    (storage ?? globalThis.localStorage).setItem(storageKey, JSON.stringify(progress));
+    return true;
+  } catch { return false; }
 }
 export const missions = [
   {
@@ -142,7 +170,7 @@ export const missions = [
   },
   {
     id: "targets",
-    name: "百发百中",
+    name: "稳定发挥",
     detail: "累计命中 30 次",
     goal: 30,
     value: (d) => d.hits,
@@ -151,7 +179,7 @@ export const missions = [
   {
     id: "tour",
     name: "全勤守卫",
-    detail: "体验全部 9 种任务",
+    detail: "完成全部 9 种玩法",
     goal: levels.length,
     value: (d) => Object.keys(d.completed).length,
     reward: 400,

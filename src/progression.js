@@ -1,7 +1,7 @@
 import { missions, recordStageWin } from "./campaign.js";
-import { uniforms } from "./uniforms.js";
+import { uniforms, wardrobe } from "./uniforms.js";
 
-export function settleRound(data, round, win) {
+export function settleRound(data, round, win, { advance = true } = {}) {
   const level = round.level;
   if (!["run", "trace"].includes(level.type)) data.hits += round.hits;
   data.shots += round.shots;
@@ -20,7 +20,7 @@ export function settleRound(data, round, win) {
     }),
   };
   data.coins += reward;
-  data.selected = recordStageWin(data, level);
+  if (advance) recordStageWin(data, level);
   return reward;
 }
 
@@ -34,10 +34,12 @@ export function purchaseUpgrade(data, key) {
   return true;
 }
 
-export function equipUniform(data, index) {
-  if (!Number.isInteger(index) || !uniforms[index]) return false;
+export function equipUniform(data, index, { purchase = false } = {}) {
+  const collection = data.freePlay ? wardrobe : uniforms;
+  if (!Number.isInteger(index) || !collection[index]) return false;
   if (!data.owned.includes(index)) {
-    const cost = index * 150;
+    if (data.freePlay && !purchase) return false;
+    const cost = collection[index].cost ?? index * 150;
     if (data.coins < cost) return false;
     data.coins -= cost;
     data.owned.push(index);

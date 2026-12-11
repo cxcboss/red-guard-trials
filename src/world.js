@@ -181,7 +181,8 @@ export class World {
     this.heroShadow.position.x = x;
   }
   person(i, x, z) {
-    const number = Math.floor(Math.random() * 456);
+    let number = 1 + Math.floor(Math.random() * 456);
+    while (this.people.some(person => person.id === number)) number = number % 456 + 1;
     const p = runner(this.env, i, number, {
       guard: this.level.type === "hard",
     });
@@ -214,8 +215,8 @@ export class World {
       !night,
     );
     if (night) this.scene.fog.density = 0.016;
-    if (night) this.tiles = theatre(this.env, kind === "rope");
-    else this.doll = field(this.env, kind);
+    if (night) this.tiles = theatre(this.env, kind === "rope",this.stadium);
+    else this.doll = field(this.env, kind, this.stadium);
     this.eye = new T.Vector3(
       night ? 3.9 : 3.1,
       night ? 4.45 : 5.05,
@@ -226,6 +227,7 @@ export class World {
       kind,
       kind === "hard" ? level.goal : undefined,
     ).entries()) {
+      if(this.stadium && kind==="bridge" && i>0) break;
       const p = this.person(i, x, z);
       if (kind === "bridge") p.g.position.y = 0.049;
       p.g.rotation.y =
@@ -258,7 +260,8 @@ export class World {
     if (kind === "rope") {
       for (const sign of [-1, 1]) {
         const part = group(this.env, sign * 2, 1.02, -6);
-        tube(part, [-sign * 2, 0, 0], [sign * 6.75, 0, 0], 0.045, "#c79c62");
+        const end = this.stadium ? 9.45 : 6.75;
+        tube(part, [-sign * 2, 0, 0], [sign * end, 0, 0], this.stadium ? .036 : .045, "#c79c62");
         this.ropeEnds.push(bake(part));
       }
       this.hangingRope = group(this.env);
@@ -284,7 +287,7 @@ export class World {
         this.aimLines.push({ person, line });
       }
     }
-    if (!["run", "trace"].includes(kind)) {
+    if (!["run", "trace"].includes(kind) && !(this.stadium && night)) {
       this.shoulder = guard(this.env, skin, skin, true);
     }
     this.angles(this.center);
@@ -580,16 +583,17 @@ export class World {
           speed = gap > 0.035 ? 1 : 0;
         }
       } else if (kind === "rope") {
+        if(state.tug)p.rig.ropeY=(this.ropeHeight+Math.sin(t*4)*.015-.054)/p.rig.model.scale.x;
         const team = Math.sign(p.baseX);
         const drop =
           team === ropeSide ? T.MathUtils.smoothstep(state.ropeAge, 8, 10) : 0;
         const hanging = drop > 0.96;
         p.g.position.x = lerp(
-          p.baseX + Math.sin(t * 4 + i * 0.05) * 0.11,
+          p.baseX + (state.tug?.offset ?? 0) + Math.sin(t * 4 + i * 0.05) * 0.076,
           team * (2.04 + (i % 2) * 0.09),
           drop,
         );
-        p.g.position.y = -drop * (0.65 + (i % 8) * 1.78);
+        p.g.position.y = (state.tug ? .054 : 0) -drop * (0.65 + (i % 8) * 1.78);
         p.g.position.z = lerp(p.baseZ, -6, drop);
         p.shadow.visible = !hanging;
         mode = hanging ? "hang" : "rope";
@@ -597,7 +601,9 @@ export class World {
         if (i === 0) p.travel = progress;
         else if (!red && !state.waitingStart)
           p.travel = Math.min(1, p.travel + dt * (0.06 + 0.012 * Math.sin(i)));
+        const previousZ=p.g.position.z;
         p.g.position.z = lerp(p.baseZ, -16.7, p.travel);
+        if(this.stadium)p.rig.trackSpeed=dt>0?Math.abs(p.g.position.z-previousZ)/dt:0;
         speed =
           (i === 0 ? holding : !red) && !state.waitingStart && p.travel < 1
             ? 1
@@ -648,7 +654,7 @@ export class World {
             ? "freeze"
             : "idle";
       } else if (kind === "tutorial") {
-        mode = ["walk", "idle", "kneel"][i % 3];
+        mode = this.stadium ? ["idle","idle","kneel"][i % 3] : ["walk", "idle", "kneel"][i % 3];
         if (mode === "walk") speed = 0.38;
       }
       p.canSidestep = mode === "run" || mode === "walk";
@@ -680,9 +686,10 @@ export class World {
       this.ropeEnds.forEach((part, i) => {
         const side = i ? 1 : -1;
         part.scale.x = side === ropeSide ? Math.max(0.02, 1 - drop) : 1;
-        part.position.y = 1.02 + Math.sin(t * 4) * 0.04;
+        if (state.tug) part.position.x = 2 * side + state.tug.offset;
+        part.position.y = (this.ropeHeight ?? 1.02) + Math.sin(t * 4) * 0.015;
       });
-      this.knot.position.set(ropeSide * 2.04, 1.02, -6);
+      this.knot.position.set(ropeSide * 2.04, this.ropeHeight ?? 1.02, -6);
       this.knot.visible = state.ropeAge >= 10 && !cut;
       this.hangingRope.position.copy(this.knot.position);
       this.hangingRope.scale.y = drop;

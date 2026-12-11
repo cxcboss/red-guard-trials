@@ -19,7 +19,7 @@ export class Round {
     finish,
     writeHud = writeBrowserHud,
   ) {
-    if (level.type === "hard") level = levelForRun(data, level.id);
+    if (level.type === "hard" && !level.fixedGoal) level = { ...level, goal: levelForRun(data, level.id).goal };
     Object.assign(this, {
       level,
       world,
@@ -81,7 +81,7 @@ export class Round {
     this.mark = 0;
     this.tin = level.type === "trace" ? new SugarTin() : null;
     this.hitPoint = null;
-    this.waitingStart = level.type === "tutorial";
+    this.waitingStart = level.type === "tutorial" || Boolean(level.startOnPress);
     world.setup(level, data.skin);
     if (level.type === "light") {
       for (const person of world.people) prepareGreen(person);
@@ -108,7 +108,7 @@ export class Round {
   }
   resize() {
     const { w, h } = this.world,
-      dpr = Math.min(devicePixelRatio || 1, 2);
+      dpr = this.world.overlayScale ?? Math.min(devicePixelRatio || 1, 2);
     this.overlay.width = Math.round(w * dpr);
     this.overlay.height = Math.round(h * dpr);
     this.c.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -157,6 +157,7 @@ export class Round {
     }
     const preset = this.world.people[32];
     if (
+      !this.level.rounds &&
       this.lightPhaseIndex === 1 &&
       preset &&
       !preset.dead &&
@@ -176,7 +177,7 @@ export class Round {
   end(win, reason) {
     if (this.ending || this.ended) return;
     this.cancel();
-    this.ending = { win, reason, wait: win ? 0.85 : 0.64 };
+    this.ending = { win, reason, wait: win ? 0.85 : 0.64, age: 0 };
     this.speak(win ? "任务完成" : reason, 0.64);
     this.sound.play(win ? "win" : "lose");
   }
@@ -271,6 +272,7 @@ export class Round {
       navigator.vibrate?.(24);
     if (
       this.firstHead &&
+      !this.world.motion?.matches &&
       contact?.zone === "head" &&
       !["hard", "bonus"].includes(this.level.type)
     ) {
@@ -467,8 +469,8 @@ export class Round {
           return;
         }
       }
-      const duration = 4.34579 / this.lightSpeed;
-      if (!this.preparingRed && this.phase >= duration - 0.3) {
+      const duration = this.level.phases?.[this.lightPhaseIndex % this.level.phases.length] ?? 4.34579 / this.lightSpeed;
+      if (!this.preparingRed && this.phase >= duration - (this.level.warning??.3)) {
         this.preparingRed = true;
         for (const p of this.world.people)
           if (!p.dead && !p.escaped) prepareStop(p);
@@ -483,7 +485,7 @@ export class Round {
       if (duty) {
         this.time = this.guardSeconds;
         this.chooseViolators(
-          Math.min(
+          this.level.rounds?.[this.lightPhaseIndex] ?? Math.min(
             4,
             2 +
               Math.floor(
@@ -504,9 +506,12 @@ export class Round {
         return;
       }
       this.turnDelay += dt;
-      if (this.turnDelay < 1.5) return;
+      if (this.turnDelay < (this.level.rounds?.length ? .65:1.5)) return;
+      if(this.lightPhaseIndex+1===this.level.rounds?.length){
+        this.end(true,"三轮判定完成");return;
+      }
       this.time = this.greenClock;
-    } else if (this.phase < 2.1) return;
+    } else if (this.phase < (this.level.stops?.[this.lightPhaseIndex % this.level.stops.length]??2.1)) return;
     this.red = false;
     this.phase = 0;
     this.lightPhaseIndex++;
@@ -546,7 +551,13 @@ export class Round {
       this.ui();
       return;
     }
-    this.elapsed += dt;
+    if (this.waitingStart && this.level.startOnPress && !this.data.settings.auto) {
+      this.world.update(0, this);
+      this.draw();
+      this.ui();
+      return;
+    }
+    if (!this.ending || !this.level.freezeResultTime) this.elapsed += dt;
     this.noteTime -= dt;
     this.mark -= dt;
     this.flash -= dt;
@@ -558,6 +569,7 @@ export class Round {
     const l = this.level,
       k = l.type;
     if (this.ending) {
+      this.ending.age += dt;
       this.ending.wait -= dt;
       if (this.ending.wait <= 0) {
         this.ended = true;
@@ -625,7 +637,7 @@ export class Round {
       if (k === "run" && this.holding) {
         if (this.red && !this.redGrace) this.end(false, "红灯时移动了");
         else if (!this.red) {
-          this.progress = Math.min(1, this.progress + dt * 0.094);
+          this.progress = Math.min(1, this.progress + dt * 0.094 * (this.boost>0?1.6:1));
           this.stepClock -= dt;
           if (this.stepClock <= 0) {
             this.sound.play("step");
@@ -649,7 +661,10 @@ export class Round {
         if (last !== Math.ceil(this.time) && this.time < 4 && this.time > 0)
           this.sound.play("tick");
         if (this.time <= 0) {
-          if (k === "bonus") this.end(true, "限时扫场结束");
+          if (k === "bonus") {
+            const minimum = l.minimumScore ?? 0;
+            this.end(this.hits >= minimum, this.hits >= minimum ? "限时扫场结束" : "未达到 " + minimum + " 分");
+          }
           else if (k === "sugar" && !this.sugarCleanup && this.violators.size) {
             this.sugarCleanup = true;
             this.time = 15;
@@ -742,22 +757,23 @@ export class Round {
   draw() {
     if (this.world.simulationOnly) return;
     const c = this.c,
-      w = this.world,
-      { width: ww, height: hh } = this.overlay;
-    c.clearRect(0, 0, ww, hh);
+      w = this.world;
+    c.clearRect(0, 0, w.w, w.h);
     if (this.cinematic) return;
     if (this.level.type === "trace") {
       this.tin.draw(
         c,
         this.traceLayout(),
         this.pathPos,
-        this.elapsed,
+        this.elapsed + (this.level.freezeResultTime ? this.ending?.age ?? 0 : 0),
         this.pressure,
+        Boolean(this.level.markGrooves),
       );
       return;
     }
     const drawLabel = (p, txt) => {
       if (!p.visible || p.x < 0 || p.x > w.w || p.y < 0 || p.y > w.h) return;
+      if (this.drawMarker) return this.drawMarker(p,txt);
       c.font =
         "bold " + Math.round(clamp(12 + w.aim * 3, 12, 17)) + "px sans-serif";
       c.textAlign = "center";
@@ -877,6 +893,7 @@ export class Round {
     }
     if (
       this.level.type === "tutorial" &&
+      !this.level.startOnPress &&
       this.shots === 0 &&
       !this.data.settings.auto
     ) {
@@ -913,7 +930,7 @@ export class Round {
       }
       c.restore();
     }
-    if (this.flash > 0) {
+    if (this.flash > 0 && !this.world.motion?.matches) {
       c.fillStyle = "rgba(255,228,163," + this.flash * 0.9 + ")";
       c.fillRect(0, 0, w.w, w.h);
     }

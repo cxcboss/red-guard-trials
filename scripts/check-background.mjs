@@ -10,7 +10,7 @@ const profile = await mkdtemp(join(tmpdir(), "guard-background-"));
 const browser = spawn(process.env.GAME_BROWSER || "google-chrome", [
   "--remote-debugging-port=0", "--user-data-dir=" + profile,
   "--enable-unsafe-swiftshader", "--no-first-run", "--no-default-browser-check", "about:blank",
-]);
+], {stdio:"ignore"});
 let socket;
 const exited = new Promise(resolve => {
   browser.once("exit", resolve);
@@ -67,6 +67,7 @@ try {
   await activate(game);
   await page("Page.navigate", { url: process.argv[2] || "http://127.0.0.1:18437/" });
   await until('document.querySelector("#boot")?.hidden');
+  await click("#free");
   await click("#start");
   await activate(other);
   await until("document.hidden");
@@ -84,18 +85,18 @@ try {
   await until("document.hidden");
   await until('JSON.parse(localStorage.getItem("red-guard-trials-v1"))?.completed?.[0]?.wins === 1', 45000);
   assert.equal(await evaluate("document.hidden"), true);
-  // Leave time for the next contestant to land and the autoplay shot to resolve.
+  // Leave time for the first bridge preview and landing.
   await wait(11000);
   await activate(game);
   await until("!document.hidden");
-  await until('document.querySelector("#round-label").textContent === "玻璃桥" && /[1-7] \\/ 7/.test(document.querySelector("#goal").textContent)', 8000);
+  await until('document.querySelector("#round-label").textContent === "玻璃桥" && /[1-9] \\/ 9/.test(document.querySelector("#goal").textContent)', 8000);
   assert.equal(await evaluate('JSON.parse(localStorage.getItem("red-guard-trials-v1")).completed[0].wins'), 1);
   assert.equal(await evaluate('document.querySelector("#instruction").textContent'), "");
   await click("#pause");
   await activate(other);
   await wait(1500);
   assert.equal(await evaluate('document.querySelector("#sheet-title").textContent'), "游戏已暂停");
-  console.log("后台训练结算一次，玻璃桥已命中，手动暂停有效");
+  console.log("后台训练结算一次，玻璃桥已跃过首格，手动暂停有效");
 } finally {
   socket?.close();
   browser.kill();

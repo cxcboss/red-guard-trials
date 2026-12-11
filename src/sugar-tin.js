@@ -1,8 +1,8 @@
 import { cookiePath } from "./staging.js";
 import { drawCookieHand } from "./cookie-hand.js";
 
-const outline = cookiePath(),
-  pointsPerPiece = (outline.length - 1) / 5;
+const patterns=[cookiePath(),cookiePath(1),cookiePath(2)];
+const pointsPerPiece=20;
 const checkpointIndices = [3, 6, 10, 14, 17];
 const tau = 2 * Math.PI;
 let baked;
@@ -12,7 +12,7 @@ function trace(ctx, points, from = 0, to = points.length - 1) {
   ctx.moveTo(...points[from]);
   for (let i = from + 1; i <= to; i++) ctx.lineTo(...points[i]);
 }
-function edge(ctx, part, radius) {
+function edge(ctx, part, radius,outline) {
   const first = part * pointsPerPiece,
     last = first + pointsPerPiece;
   trace(ctx, outline, first, last);
@@ -74,7 +74,13 @@ function toastedSugar() {
   return cv;
 }
 export class SugarTin {
-  constructor() {
+  constructor(pattern=0) {
+    this.setPattern(pattern);
+  }
+  setPattern(pattern){
+    this.pattern=pattern;
+    this.name=["星形","花形","方形"][pattern];
+    const outline=this.outline=patterns[pattern];
     this.pieces = Array.from({ length: 5 }, (_, i) => ({
       points: checkpointIndices.map((n) => outline[i * pointsPerPiece + n]),
       touched: new Set(),
@@ -115,7 +121,8 @@ export class SugarTin {
   inside(point, layout) {
     const x = (point.x - layout.x) / layout.r,
       y = (point.y - layout.y) / layout.r;
-    // Use the star's actual boundary. Leave the scored groove outside the contact area.
+    const outline=this.outline;
+    // Use the current outline. Leave the scored groove outside the contact area.
     let inside = false;
     for (let i = 0, j = outline.length - 2; i < outline.length - 1; j = i++) {
       const [xi, yi] = outline[i],
@@ -131,14 +138,15 @@ export class SugarTin {
   hintPoint(layout) {
     const piece = this.pieces.find((p) => p.touched.size < 5);
     const i = piece?.points.findIndex((_, n) => !piece.touched.has(n)) ?? 0;
-    const point = piece?.points[i] ?? outline[0];
+    const point = piece?.points[i] ?? this.outline[0];
     return {
       x: layout.x + point[0] * layout.r,
       y: layout.y + point[1] * layout.r,
     };
   }
-  draw(ctx, layout, point, elapsed, pressure) {
+  draw(ctx, layout, point, elapsed, pressure, markGrooves = false) {
     const { x, y, r } = layout;
+    const outline=this.outline;
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(r, r);
@@ -148,19 +156,25 @@ export class SugarTin {
       ctx.fillStyle = paint;
       ctx.fill();
     };
-    const metal = ctx.createLinearGradient(-2, -2, 1.5, 2.4);
-    for (const [v, c] of [
-      [0, "#807b68"],
-      [0.17, "#fff9d8"],
-      [0.44, "#a49b7f"],
-      [0.68, "#f2e9d4"],
-      [0.86, "#978e77"],
-      [1, "#ddd2ae"],
-    ])
-      metal.addColorStop(v, c);
-    disc(2.25, metal);
-    disc(2.19, "#665e48");
-    disc(2.16, metal);
+    const metal="#b7cbd2";
+    if(markGrooves){
+      // Enamel workbench and pressed steel tin. Outer shadow is offset below
+      // the rim, independent of the scored radius used by pointer input.
+      const w=ctx.canvas.width/ctx.getTransform().a,h=ctx.canvas.height/ctx.getTransform().d;
+      ctx.fillStyle="#2f8490";
+      ctx.fillRect(-w/2,-h,w,h*2);
+      for(let i=-Math.ceil(w);i<w;i++)for(let j=-Math.ceil(h);j<h;j++) {
+        if((i+j)%2)continue;
+        ctx.fillStyle="#307b88";ctx.fillRect(i,j,1,1);
+      }
+      ctx.save();
+      ctx.translate(.07,.14);disc(2.29,"#215663");ctx.restore();
+    }
+    disc(2.26,"#4e6b7a");disc(2.21,"#f3fffc");disc(2.18,"#79929b");
+    disc(2.14,"#4b5e67");disc(2.1,metal);
+    for(let i=0;i<64;i++){
+      ctx.rotate(tau/64); ctx.fillStyle=i%4?"#8caab1":"#f6fbdf";ctx.fillRect(-.013,-2.235,.026,.047);
+    }
     const texture = toastedSugar();
     ctx.drawImage(texture, -2.11, -2.11, 4.22, 4.22);
     const seam = (width, col) => {
@@ -173,8 +187,25 @@ export class SugarTin {
     seam(0.032, "#98591f");
     seam(0.011, "#d28a41");
     this.pieces.forEach((part, i) => {
-      if (part.looseAt === null) return;
-      edge(ctx, i, 2.09);
+      if (part.looseAt === null) {
+        if (markGrooves) {
+          // Mark the actual touch samples so a missed segment remains visible.
+          part.points.forEach(([px, py], n) => {
+            const done = part.touched.has(n);
+            ctx.beginPath();
+            ctx.arc(px, py, done ? .034 : .022, 0, tau);
+            ctx.fillStyle = done ? "#214c45" : "#864710";
+            ctx.fill();
+            if (done) {
+              ctx.strokeStyle = "#fff2cc";
+              ctx.lineWidth = .012;
+              ctx.stroke();
+            }
+          });
+        }
+        return;
+      }
+      edge(ctx, i, 2.09,outline);
       ctx.fillStyle = metal;
       ctx.fill();
       const t = Math.min(1, (elapsed - part.looseAt) / 0.48);
@@ -183,7 +214,7 @@ export class SugarTin {
         ctx.save();
         ctx.translate(Math.cos(angle) * t * 2, Math.sin(angle) * t * 2);
         ctx.globalAlpha = 1 - t;
-        edge(ctx, i, 2.09);
+        edge(ctx, i, 2.09,outline);
         ctx.clip();
         ctx.drawImage(texture, -2.11, -2.11, 4.22, 4.22);
         ctx.restore();
@@ -193,7 +224,7 @@ export class SugarTin {
     drawCookieHand(
       ctx,
       layout,
-      point || { x: x + 0.22 * r, y: y + 0.12 * r },
+      point || { x: x - 0.66 * r, y: y + 0.76 * r },
       elapsed,
       Math.min(1, pressure / 3),
     );

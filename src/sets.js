@@ -296,6 +296,7 @@ function sky(p) {
     skyGeometry = new T.CylinderGeometry(64, 64, 65, 64, 1, true);
   }
   const backdrop = new T.Mesh(skyGeometry, skyMaterial);
+  backdrop.name="sky";
   backdrop.position.y = 11;
   backdrop.renderOrder = -1;
   p.add(backdrop);
@@ -444,10 +445,12 @@ function roundClimber(parent, x, z) {
   tube(g, [0, 0.34, 0], [0, 5.85, 0], 0.17, "#ac4934", 0.11, 12);
   tube(g, [0, 1.03, 0], [0, 1.16, 0], 1.69, "#efcb44", 1.69, 36);
 }
-function playground(p, props, kind) {
+function playground(p, props, kind, stadium) {
+  if(!stadium){
   const wall = playgroundWall();
   box(props, 0, 9.85, -28, 40, 20, 0.26, wall);
   for (const side of [-1, 1]) box(props, side * 19.6, 9.85, -8.4, 0.25, 20, 40, wall);
+  }
   for (const side of [-1, 1]) {
     for (const height of [0.58, 1.24]) {
       box(props, side * 16, height, -9, 0.09, 0.12, 34, "#5e8852");
@@ -468,7 +471,7 @@ function playground(p, props, kind) {
   const tower = group(props, 2.3, 0, 9.6);
   tower.rotation.y = 0.36;
   box(tower, 0, 1.61, 0, 11.4, 3.22, 6, "#64ad42");
-  box(tower, 0, 3.26, 0, 11.6, 0.12, 6.2, "#91e653");
+  box(tower, 0, 3.26, 0, 11.6, 0.12, 6.2, stadium ? "#278c9f" : "#91e653");
   for (const side of [-1, 1]) {
     box(tower, side * 5.45, 4.34, -1.2, 0.24, 2.2, 0.27, "#d8bd38");
     box(tower, side * 5.45, 5.39, 0, 0.22, 0.22, 4.6, "#d8bd38");
@@ -485,21 +488,26 @@ function stationGuards(p, positions) {
     floorShadow(p, x, 0.01, z, 1.14, 0.78);
   }
 }
-export function field(p, kind) {
+export function field(p, kind, stadium = false) {
   p.userData.sentries = [];
   const a = group(p);
-  box(a, 0, -0.17, -7, 74, 0.3, 76, sandMaterial());
+  if (stadium && kind === "trace") return null;
+  if (!stadium) {
+    box(a, 0, -0.17, -7, 74, 0.3, 76, sandMaterial());
+  }
   sky(p);
   if (kind === "sugar" || kind === "trace") {
-    playground(p, a, kind);
+    playground(p, a, kind, stadium);
     return null;
   }
+  if(!stadium){
   distantGrove(p);
   for (const side of [-1, 1]) {
     box(a, side * 17, 1.31, -9, 0.45, 2.65, 40, "#e6b866");
     box(a, side * 17, 2.65, -9, 0.48, 0.06, 40, "#edc67d");
   }
   box(a, 0, 1.34, -29, 34, 2.74, 0.4, "#edbd70");
+  }
   if (kind === "run") {
     box(a, 0, 0.016, -16, 33, 0.02, 0.13, "#43c562");
     box(a, 0, 0.017, 3, 33, 0.02, 0.13, "#eee5c9");
@@ -520,7 +528,7 @@ export function field(p, kind) {
   const withDoll = ["tutorial", "light", "run"].includes(kind);
   const dollZ = kind === "run" ? -19.4 : -12;
   const dollX = kind === "run" ? 0 : kind === "light" ? finishLineX(kind, dollZ) - 1.16 : -6.7;
-  if (withDoll) tree(a, dollX - 0.52, dollZ - 0.7, 1.42);
+  if (withDoll && !stadium) tree(a, dollX - 0.52, dollZ - 0.7, 1.42);
   bake(a);
   if (!withDoll) return null;
   stationGuards(p, [[dollX - 2.2, dollZ - 0.1, 0.56], [dollX + 1.65, dollZ + 2.1, 0.9]]);
@@ -539,7 +547,7 @@ const glass = new T.MeshStandardMaterial({
   metalness: 0.12,
   depthWrite: false,
 });
-function ropeHall(p) {
+function ropeHall(p, stadium) {
   const a = group(p), orange = "#e3a526", iron = "#4f606b";
   box(a, 0, -12.1, -12, 65, 0.5, 68, "#25212c");
   box(a, 0, 1, -27, 49, 28, 0.4, "#302833");
@@ -569,6 +577,7 @@ function ropeHall(p) {
     ball(a, side * 9.99, 1.44, -8.6, 0.11, 0.1, 0.1, glow("#f7d8c4"), 8);
     for (const z of [-20, 4]) box(a, side * 17, 0.6, z, 0.46, 22, 0.48, "#373440");
   }
+  if(!stadium) {
   const platform = group(a, 2, 0, 10.2);
   platform.rotation.y = 0.16;
   box(platform, 0, 1.28, 0, 14, 2.56, 6.1, "#716574");
@@ -578,11 +587,12 @@ function ropeHall(p) {
   box(a, 0, 15.16, -6, 21, 0.38, 0.42, "#a37830");
   box(a, 0, 1.46, -6, 0.52, 0.32, 0.26, "#966b2d");
   hoop(a, 0, 1.14, -6, 0.2, 0.057, orange);
+  }
   bake(a);
   return [];
 }
-export function theatre(p, rope = false) {
-  if (rope) return ropeHall(p);
+export function theatre(p, rope = false, stadium = false) {
+  if (rope) return ropeHall(p,stadium);
   const a = group(p);
   box(a, 0, -8, -8, 66, 0.2, 74, "#241c38");
   for (const s of [-1, 1]) {
@@ -645,8 +655,8 @@ export function theatre(p, rope = false) {
   box(a, 0, -0.3, -27.67, 6.35, 0.6, 10.8, "#b78948");
   box(a, 0, 0.018, -27.67, 6.35, 0.045, 10.8, "#c1985a");
   box(a, 0, -0.29, 8.4, 7.1, 0.58, 5.9, "#b78948");
-  box(a, 2, 1.46, 10.2, 14, 2.92, 6, "#75537c");
-  box(a, 2, 2.94, 10.2, 14, 0.08, 6, "#a774a1");
+  if(!stadium) box(a, 2, 1.46, 10.2, 14, 2.92, 6, "#75537c");
+  if(!stadium) box(a, 2, 2.94, 10.2, 14, 0.08, 6, "#a774a1");
   bake(a);
   const tiles = [];
   for (let row = 0; row < bridgeRows; row++) {
@@ -658,7 +668,17 @@ export function theatre(p, rope = false) {
         box(g, sign * 1.047, 0.084, 0, 0.035, 0.05, 2.76, "#83c5d3");
         box(g, 0, 0.084, sign * 1.37, 2.11, 0.05, 0.035, "#a6d7d6");
       }
-      box(g, -0.7, 0.112, -0.58, 0.105, 0.009, 0.56, "#b4dde1").rotation.y = -0.58;
+      if(stadium){
+        // Mountings belong to the movable tile and disappear with it.
+        for(const s of [-1,1])for(const t of [-1,1]){
+          box(g,s*.959,.105,t*1.232,.18,.016,.24,"#456275");
+          tube(g,[s*.96,.115,t*1.233],[s*.96,.132,t*1.233],.052,"#d9ddce",.044,6);
+          box(g,s*.959,.133,t*1.233,.04,.004,.012,"#273940");
+        }
+        for(let i=0;i<7;i++)box(g,.67-.11*i,.109,1.16,.056,.006,.11,"#bae5e4").rotation.y=-.32;
+        box(g,-.72,.11,-.5,.018,.005,.66,"#eefbfc").rotation.y=-.58;
+        box(g,-.61,.11,-.58,.058,.005,.45,"#acf1f1").rotation.y=-.58;
+      }else box(g, -0.7, 0.112, -0.58, 0.105, 0.009, 0.56, "#b4dde1").rotation.y = -0.58;
       bake(g);
       tiles.push(g);
     }

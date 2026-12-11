@@ -53,6 +53,23 @@ export function drawCookieHand(ctx, layout, point, elapsed, pressure = 0) {
   ctx.translate(point.x, point.y);
   ctx.rotate(twist);
   ctx.scale(scale, scale);
-  ctx.drawImage(handCanvas(), -hand.tip[0], -hand.tip[1], hand.width, hand.height);
+  ctx.translate(-hand.tip[0], -hand.tip[1]);
+  ctx.drawImage(handCanvas(), 0, 0, hand.width, hand.height);
+  // Draw the uniform cuff in hand-local coordinates so the wrist stays covered during a turn.
+  ctx.beginPath();
+  ctx.moveTo(-1, 307);
+  ctx.lineTo(103, 321);
+  ctx.lineTo(58, 2200);
+  ctx.lineTo(-370, 2200);
+  ctx.closePath();
+  ctx.fillStyle = "#236f63";
+  ctx.fill();
+  ctx.translate(50, 323);
+  ctx.rotate(.14);
+  ctx.fillStyle = "#174b43";
+  ctx.fillRect(-60, -17, 120, 36);
+  ctx.fillStyle = "#d9ddcc";
+  ctx.fillRect(-60, -9, 120, 5);
+  ctx.fillRect(-60, 1, 120, 5);
   ctx.restore();
 }

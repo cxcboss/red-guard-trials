@@ -5,7 +5,7 @@ import maleHead from "./male-portrait.json" with { type: "json" };
 import femaleHead from "./female-portrait.json" with { type: "json" };
 import dollHair from "./doll-hair.json" with { type: "json" };
 import handShape from "./hands.json" with { type: "json" };
-import { uniforms } from "../uniforms.js";
+import { wardrobe as uniforms } from "../uniforms.js";
 
 // Body surfaces, hair, wardrobe shaders and animation are authored for this game.
 // Head / hand topology is fitted from the CC0 MakeHuman core mesh. Sources and file layout are in SOURCES.md.
@@ -134,16 +134,29 @@ function tailoringDetails(kind, lod) {
   function part(region, v, t) {
     result.push({ v, t, sections: [[region, 0, v.length / 3]] });
   }
+  if (kind === "runner") {
+    // The front dips below the throat, leaving space under the chin on a landing.
+    const v=[], faces=[], n=lod===2 ? 12 : 32;
+    for(const [y,rx,rz] of [[.788,.059,.055],[.814,.05,.048],[.846,.043,.041],[.848,.041,.039],[.843,.038,.037],[.807,.039,.039]]){
+      for(let i=0;i<n;i++){
+        const t=i*Math.PI*2/n;
+        v.push(Math.sin(t)*rx,y-.014*Math.max(0,Math.cos(t)),Math.cos(t)*rz-.008);
+        const u=v.length/3-1,b=u-i+(i+1)%n;
+        if(u>=n)faces.push(u-n,b-n,u,b-n,b,u);
+      }
+    }
+    part(1,v,faces);
+  }
   // A shaped strap wraps all the way round the waist, with a separate metal clasp at the centre.
   if (guard) {
     const vertices = [],
       triangles = [],
       segments = lod === 2 ? 16 : 48;
     for (const [height, wx, wz] of [
-      [0.497, 0.091, 0.07],
-      [0.499, 0.099, 0.077],
-      [0.513, 0.1, 0.078],
-      [0.516, 0.094, 0.073],
+      [0.494, 0.104, 0.083],
+      [0.496, 0.111, 0.088],
+      [0.515, 0.111, 0.090],
+      [0.517, 0.104, 0.083],
     ]) {
       for (let i = 0; i < segments; i++) {
         const a = (i * Math.PI * 2) / segments;
@@ -183,22 +196,22 @@ function tailoringDetails(kind, lod) {
         new T.BoxGeometry(0.022, 0.013, 0.004),
         -0.002,
         0.506,
-        0.083,
+        0.095,
       );
       addRegion(
         11,
         new T.BoxGeometry(0.011, 0.006, 0.005),
         -0.002,
         0.506,
-        0.084,
+        0.097,
       );
       for (const angle of [-2.72, -1.71, -0.67, 0.61, 1.74, 2.71]) {
         addRegion(
           15,
           new T.BoxGeometry(0.012, 0.024, 0.005),
-          0.102 * Math.sin(angle),
+          0.113 * Math.sin(angle),
           0.507,
-          0.004 + 0.08 * Math.cos(angle),
+          0.004 + 0.091 * Math.cos(angle),
           angle,
         );
       }
@@ -327,8 +340,8 @@ function shadeColor(palette, light, target, offset) {
   target[offset + 1] = palette.g * light;
   target[offset + 2] = palette.b * light;
 }
-function geometry(kind, variant, low = false) {
-  const key = [kind, variant, Number(low)].join("/");
+function geometry(kind, variant, low = false, podium=false) {
+  const key = [kind, variant, Number(low),podium].join("/");
   if (geometries.has(key)) return geometries.get(key);
   const isGuard = kind === "guard",
     isHead = kind === "doll";
@@ -360,7 +373,7 @@ function geometry(kind, variant, low = false) {
           uniform.trousers || uniform.coat,
           "#24242b",
           uniform.hood || uniform.coat,
-          "#464049",
+          "#292731",
         ]
       : [
           "#fff",
@@ -395,25 +408,49 @@ function geometry(kind, variant, low = false) {
         zone[vi] = type;
         const side = x < 0 ? -1 : 1,
           absolute = Math.abs(x);
+        // The top of the trousers sits inside the jacket at every LOD.
+        // Taper only the covered section so the hips keep their silhouette.
+        if(type===2){
+          const tuck=smooth(y,isGuard?.456:.43,.506);
+          x*=1-.14*tuck;
+          z*=1-.16*tuck;
+        }else if(type===1&&kind==="runner"&&y<.57){
+          const hem=1-smooth(y,.486,.567);
+          x*=1+.126*hem;
+          z*=1+(z<0?.21:.04)*hem;
+        }
         if (type === 5) {
           const digit = Math.max(0, absolute - 0.451),
-            maxAngle = isGuard ? 2.45 : 0.61;
+            maxAngle = isGuard ? (podium ? .94 : 2.45) : 0.61;
           if (digit > 0) {
             const r = 0.054 / maxAngle,
               a = digit / r;
             if (handFlex) {
               const radius = 0.054 / 2.28,
                 flex = digit / radius;
-              handFlex[vo] = side * (Math.sin(flex) * radius - Math.sin(a) * r);
+              handFlex[vo] = side * (Math.sin(flex) * (radius+y-.751) - Math.sin(a) * (r+y-.751));
               handFlex[vo + 1] =
-                r * (1 - Math.cos(a)) - radius * (1 - Math.cos(flex));
+                (r+y-.751) * (1 - Math.cos(a)) - (radius+y-.751) * (1 - Math.cos(flex));
             }
-            x = (0.451 + Math.sin(a) * r) * side;
-            y -= r * (1 - Math.cos(a));
+            // Rotate the finger cross section with the bend to preserve volume at the knuckles.
+            const depth = y-.751;
+            x = (0.451 + Math.sin(a) * (r+depth)) * side;
+            y -= (r+depth) * (1 - Math.cos(a));
           }
           if (isGuard) {
             y = 0.751 + (y - 0.751) * 1.14;
             z = -0.002 + (z + 0.002) * 1.1;
+          }
+        }
+        if(kind==="runner" && type===8) {
+          // Fit the hairline to the nape, keeping the brow and temples in place.
+          const nape = (1-smooth(z,-.028,.012)) * (1-smooth(y,.885,.968));
+          if(!female){
+            y-= nape*(variant===0?.022:.014);
+            z-= .002*nape;
+          } else {
+            y+=.012*nape;
+            x*=1-.07*nape;
           }
         }
         if (isHead && type === 6) {
@@ -473,6 +510,11 @@ function geometry(kind, variant, low = false) {
 // Pattern coordinates are bind-pose coordinates. Weave, zipper, side tape and face grille remain attached
 // as the cloth deforms. Derivative filtering drops the fine detail cleanly when a character is far away.
 const maskMarks = {
+  sun: `float insignia=max(stroke(length(d)-.012,.0024),
+    stripe(length(d),.017,.024)*stroke(sin(atan(d.y,d.x)*4.),.25));`,
+  peak: `float insignia=max(stroke(d.y+abs(d.x)*.97-.011,.0023),
+    stroke(d.y+abs(d.x)*.97+.003,.0016))*stripe(d.x,-.021,.021);`,
+  star: `float insignia=stroke(pow(abs(d.x)*58.,.67)+pow(abs(d.y)*43.,.67)-1.,.085);`,
   ring: "float insignia=stroke(length(d)-.021,.0015);",
   triangle: "float side=max(abs(d.x)*.866+d.y*.50,-d.y);float insignia=stroke(side-.013,.0016);",
   square: "float insignia=stroke(max(abs(d.x),abs(d.y))-.021,.0017);",
@@ -481,8 +523,8 @@ const maskMarks = {
   diamond: `float insignia=max(stroke(abs(d.x)+abs(d.y)*.83-.019,.0019),
     stroke(d.x,.0012)*stripe(d.y,-.007,.007));`,
 };
-function finishMaterial(kind, mark = 0, detail = 0) {
-  const key = kind + mark + (detail ? "distance" : "near");
+function finishMaterial(kind, mark = 0, detail = 0, rank=0) {
+  const key = kind + mark + (detail ? "distance" : "near") + rank;
   if (materials.has(key)) return materials.get(key);
   const mat = new T.MeshStandardMaterial({
     vertexColors: true,
@@ -490,6 +532,7 @@ function finishMaterial(kind, mark = 0, detail = 0) {
   });
   mat.customProgramCacheKey = () => key;
   const uniform = uniforms[mark] || uniforms[0];
+  const collector = kind === "guard" && uniform.cost;
   const frost = kind === "guard" && uniform.emblem === "chevrons";
   const gold = kind === "guard" && uniform.emblem === "diamond";
   mat.onBeforeCompile = (shader) => {
@@ -554,7 +597,10 @@ function finishMaterial(kind, mark = 0, detail = 0) {
          float grainPhase=grainCoords.x+grainCoords.y+.24*sin(6.283*grainCoords.y);
          float twill=cos(6.283*grainPhase)*(1.-smoothstep(.16,.65,fwidth(grainPhase)));
          float yarn=sin(p.y*269.+2.*sin(p.z*84.+p.x*39.))*cos(p.x*198.+p.z*146.);
-         diffuseColor.rgb*=1.+.069*twill+.024*yarn;
+         vec2 yarnCell=floor(weaveCoords*526.);
+         float slub=fract(sin(dot(yarnCell,vec2(23.712,78.533)))*139.47)-.5;
+         float fibreFade=1.-smoothstep(.002,.008,length(fwidth(weaveCoords)));
+         diffuseColor.rgb*=1.+.108*twill+.035*yarn+.125*slub*fibreFade;
          float dye=.975+.020*sin(p.x*77.+p.z*33.+p.y*41.)*cos(p.y*25.-p.z*55.);
          diffuseColor.rgb*=dye*(.923+.10*weave+14.*fold(p,vRegion));
 
@@ -563,7 +609,10 @@ function finishMaterial(kind, mark = 0, detail = 0) {
            float hem=stripe(p.y,${kind === "guard" ? ".503,.521" : ".478,.494"})*(1.-smoothstep(.11,.13,ax));
            diffuseColor.rgb*=1.-.23*max(cuff,hem);
            float front=smoothstep(.008,.058,p.z);
-           float zip=stroke(p.x,.0018)*front*stripe(p.y,.52,.816);
+           float zip=stroke(p.x,.0023)*front*stripe(p.y,.52,.816);
+           float zipperEdge=stroke(ax-.0036,.00062)*front*stripe(p.y,.52,.816);
+           float teeth=stroke(ax-.001,.0009)*front*stripe(p.y,.52,.812)*(.5+.5*cos(p.y*2462.));
+           diffuseColor.rgb+=teeth*.27+zipperEdge*.037;
            diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.082,.08,.079),zip*.86);
            float piping=stroke(ax-(.060+(p.y-.635)*.86),.00125)*stripe(p.y,.58,.651)*front;
            diffuseColor.rgb*=1.-.42*piping;
@@ -585,10 +634,36 @@ function finishMaterial(kind, mark = 0, detail = 0) {
              float stitching=stroke(p.y-(.704-.045*ax),.00045)*stripe(ax,.036,.079)*front;
              float backYoke=stroke(p.y-(.752-.26*ax),.0012)*stripe(ax,.0,.148)*(1.-smoothstep(-.048,-.015,p.z));
              float sleeveSeam=stroke(p.z+.019,.0010)*smoothstep(.132,.167,ax)*(1.-smoothstep(.733,.754,p.y));
-             diffuseColor.rgb*=1.-.37*frontPocket-.23*backYoke-.25*sleeveSeam;
-             diffuseColor.rgb+=stitching*.016;`
+             diffuseColor.rgb*=1.-.42*frontPocket-.23*backYoke-.25*sleeveSeam;
+             diffuseColor.rgb+=stitching*.032*step(.12,sin(1050.*ax));`
                : ""
            }
+           ${kind==="guard" && mark===0 ? `
+             float shoulder=stripe(p.y-.20*min(.15,ax),.731,.83)*(1.-smoothstep(.188,.204,ax));
+             float border=stroke(p.y-.20*min(.15,ax)-.724,.002)*(1.-smoothstep(.185,.195,ax));
+             float stripes=max(stripe(ax,.314,.325),stripe(ax,.333,.337));
+             diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.029,.037,.056),.92*max(shoulder,stripe(ax,.303,.348)));
+             diffuseColor.rgb=mix(diffuseColor.rgb,vec3(1.,.51,.07),max(border,stripes));
+             float crestUV=abs(p.x-.061);
+             float crestY=p.y-.754;
+             float crest=stroke(max(crestUV*.89+abs(crestY)*.58,abs(crestY))-.012,.002)*front;
+             diffuseColor.rgb=mix(diffuseColor.rgb,vec3(1.,.65,.15),crest);
+             float inseam=stroke(p.y-.20*min(.15,ax)-.731,.0008)*(1.-smoothstep(.182,.19,ax));
+             float gusset=stroke(abs(ax-.328)-.025,.0011);
+             float basted=smoothstep(-.1,.3,sin((p.x+p.z*.8)*950.));
+             diffuseColor.rgb+=vec3(.13,.10,.075)*max(inseam,gusset)*basted;
+             diffuseColor.rgb+=slub*.006*fibreFade*shoulder;`:""}
+           ${collector ? `float bandCoord=abs(ax-.287);
+             float tape=max(stripe(bandCoord,.018,.022),stripe(bandCoord,.026,.031));
+             float band=stripe(bandCoord,0.,.037);
+             float shoulder=stripe(p.y-.23*min(ax,.16),.684,.733)*(1.-smoothstep(.17,.18,ax));
+             float collar=stripe(p.y-.23*min(ax,.16),.731,.735)*(1.-smoothstep(.17,.18,ax));
+             float emblem=stripe(abs(p.y-.617)-.22*ax,.002,.006)*stripe(ax,.012,.069)*(1.-front);
+             diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.015,.024,.032),max(band,shoulder)*.74);
+             diffuseColor.rgb=mix(diffuseColor.rgb,uniformTrim,max(max(tape,collar),emblem));
+             ${uniform.emblem==="star" ? "float fleck=fract(sin(dot(floor(weaveCoords*110.),vec2(7.13,42.1)))*875.); diffuseColor.rgb+=uniformTrim*.5*step(.983,fleck)*stroke(length(fract(weaveCoords*110.)-.5),.10);" : ""}
+             ${uniform.emblem==="peak" ? "float scalePattern=stroke(cos(p.y*230.+abs(sin(p.x*178.))*1.6)-.82,.085); diffuseColor.rgb+=uniformTrim*.065*scalePattern;" : ""}
+             ${uniform.emblem==="sun" ? "float chevron=step(0.,sin((p.y+ax*.57)*350.)); diffuseColor.rgb+=uniformTrim*.3*chevron*stripe(bandCoord,0.,.012);" : ""}` : ""}
            ${frost ? `float yoke=smoothstep(.738,.744,p.y+.18*min(ax,.14))*(1.-smoothstep(.20,.22,ax));
              diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.070,.142,.167),yoke*.9);
              float armband=stripe(ax,.199,.227)*smoothstep(.699,.726,p.y);
@@ -604,21 +679,44 @@ function finishMaterial(kind, mark = 0, detail = 0) {
              float yokeLine=stroke(abs(p.y-.736-.29*ax)-.004,.0015);
              float crest=stroke(ax+.80*abs(p.y-.695)-.022,.0019);
              diffuseColor.rgb=mix(diffuseColor.rgb,uniformTrim,max(max(edging,bands),max(yokeLine,crest)*back));` : ""}
+           ${kind==="guard" ? `
+             vec2 badgePoint=vec2(p.x+.054,p.y-.749);
+             float tab=stripe(badgePoint.x,-.023,.023)*stripe(badgePoint.y,-.013,.013)*front;
+             float rankLine=stroke(badgePoint.y+.46*abs(badgePoint.x)-.004,.0018)*stripe(badgePoint.x,-.018,.018);
+             float rankFill=stripe(badgePoint.x,-.017,.017)*stripe(badgePoint.y,-.007,.006);
+             float marks=step(.34,mod((badgePoint.x+.016)*89.,1.))*step(badgePoint.x+.015,${rank}.0*.011)*rankFill;
+             vec3 tapeColor=mix(vec3(.016,.021,.024),vec3(1.,.56,.12),${rank?"marks":"rankLine"});
+             float borderLine=stroke(abs(badgePoint.y)-.010,.00055)*step(.16,sin(badgePoint.x*1070.));
+             diffuseColor.rgb=mix(diffuseColor.rgb,tapeColor+.1*borderLine,tab);
+           `:""}
            ${
              kind === "runner"
                ? `float tape=stroke(p.z+.009,.0055)*smoothstep(.099,.127,ax)*smoothstep(.749,.775,p.y);
              float shoulderTape=stroke(p.y-(.820-(ax-.046)*.358),.006)*stripe(ax,.044,.136)*smoothstep(-.022,.002,p.z);
-             diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.68,.73,.67),max(tape,shoulderTape));`
+             float backMark=stripe(ax,.003,.065)*stripe(p.y-.52*ax,.662,.682)*(1.-smoothstep(-.042,-.016,p.z));
+             float backBar=stripe(ax,.003,.065)*stripe(p.y-.52*ax,.624,.634)*(1.-smoothstep(-.042,-.016,p.z));
+             float sleeveTape=max(stripe(ax,.233,.247),stripe(ax,.222,.226));
+             float ribbing=stripe(p.y,.816,.850)*(1.-smoothstep(.041,.054,ax));
+             diffuseColor.rgb*=1.-.27*ribbing-.088*ribbing*cos(p.x*907.);
+             float neckTape=stroke(p.y-.838,.00225)*ribbing;
+             float tail=stripe(p.y,.510,.523)*(1.-smoothstep(.086,.126,ax));
+             diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.92,.89,.75),max(neckTape,tail)*.88);
+             float yokeline=stroke(p.y-.74-.19*ax,.0019)*stripe(ax,.0,.135);
+             diffuseColor.rgb*=1.-.36*yokeline;
+             diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.93,.89,.75),max(max(tape,shoulderTape),max(sleeveTape,backMark+backBar)));`
                : ""
            }
          }else if(vRegion<2.5){
            ${
              kind === "runner"
-               ? `float sideTape=stroke(p.z+.007,.0042)*smoothstep(.070,.088,ax);diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.64,.69,.63),sideTape);`
+               ? `float sideTape=stroke(p.z+.007,.0042)*smoothstep(.070,.088,ax);
+             float piping=stroke(p.y+.085*ax-.29,.00185);
+             diffuseColor.rgb*=1.-.17*piping;
+             diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.67,.65,.53),.77*stripe(p.y,.095,.103));diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.64,.69,.63),sideTape);`
                : `float sideSeam=stroke(p.z+.008,.0012)*smoothstep(.070,.089,ax);diffuseColor.rgb*=1.-.23*sideSeam;`
            }
            diffuseColor.rgb*=1.-.16*stripe(p.y,.078,.094);
-           ${gold || frost ? `float trouserTape=stroke(p.z+.007,.0021)*smoothstep(.070,.09,ax);
+           ${gold || frost || collector ? `float trouserTape=stroke(p.z+.007,.0021)*smoothstep(.070,.09,ax);
              diffuseColor.rgb=mix(diffuseColor.rgb,uniformTrim,trouserTape*.86);` : ""}
          }else{
            float seam=stroke(p.x,.0012)*(1.-smoothstep(-.066,-.02,p.z));
@@ -631,14 +729,36 @@ function finishMaterial(kind, mark = 0, detail = 0) {
          float outsole=1.-smoothstep(.007,.015,p.y);
          float welt=stroke(p.y-.014,.0013)*smoothstep(.015,.025,abs(ax-.061));
          float toeSeam=stroke(p.z-.041+1.04*abs(ax-.061),.0012)*smoothstep(.020,.034,p.y);
-         diffuseColor.rgb*=1.-.29*outsole-.17*toeSeam;diffuseColor.rgb+=welt*.018;
+         float heelTab=(1.-smoothstep(-.058,-.049,p.z))*stripe(p.y,.022,.060)*stripe(abs(ax-.061),0.,.019);
+         float rubberRand=stroke(p.y-.022,.0018);
+         diffuseColor.rgb*=1.-.51*outsole-.22*toeSeam-.23*rubberRand-.62*heelTab;
+         diffuseColor.rgb+=welt*.034;
        }else if(vRegion>4.5 && vRegion<5.5){
          float cuff=stripe(ax,.404,.423);
          float piping=stroke(ax-.421,.0015);
          float knuckle=smoothstep(.745,.758,p.y)*stripe(ax,.432,.461);
          float ridges=stroke(abs(ax-.445)-.006,.0015)*smoothstep(.747,.755,p.y);
          diffuseColor.rgb*=1.-.35*cuff+.24*knuckle+.32*ridges;
+         float fingerWelt=stroke(abs(ax-.466)-.008,.00085);
+         float panel=stroke(p.z-.009-.4*(ax-.433),.0012)*stripe(ax,.426,.456);
+         diffuseColor.rgb*=1.-.26*fingerWelt-.31*panel;
          diffuseColor.rgb+=vec3(.022,.018,.018)*piping;
+       }else if(vRegion>5.5 && vRegion<6.5){
+         // Tinted skin in the bind frame keeps the eyelid and lip shadows
+         // steady through head turns. Filter the pores at normal play distance.
+         float faceFront=smoothstep(.014,.036,p.z);
+         vec2 underEye=vec2((ax-.017)/.015,(p.y-.924)/.008);
+         vec2 cheekbone=vec2((ax-.023)/.016,(p.y-.910)/.013);
+         vec2 lipUV=vec2(p.x/.012,(p.y-.894-.0015*cos(240.*p.x))/.0029);
+         float blush=exp(-dot(cheekbone,cheekbone));
+         float nose=exp(-dot(vec2(p.x/.007,(p.y-.91)/.007),vec2(p.x/.007,(p.y-.91)/.007)));
+         float lips=exp(-dot(lipUV,lipUV));
+         float lid=exp(-dot(underEye,underEye));
+         float pore=sin(2700.*p.y+sin(1421.*p.x))*cos(1824.*p.x+421.*p.z);
+         float fade=1.-smoothstep(.0006,.0019,fwidth(p.y));
+         diffuseColor.rgb*=vec3(1.)+vec3(.06,-.085,-.065)*faceFront*(blush+nose)
+           -vec3(.11,.28,.23)*faceFront*lips-.126*faceFront*lid+.032*fade*pore;
+         diffuseColor.rgb*=.84+.16*smoothstep(.851,.888,p.y);
        }else if(vRegion>6.5 && vRegion<7.5){
          vec2 eye=vec2(ax-.0169,p.y-.9288);
          float rr=length(eye);float limb=1.-smoothstep(.0039,.00445,rr);
@@ -669,6 +789,8 @@ function finishMaterial(kind, mark = 0, detail = 0) {
          diffuseColor.rgb=finish*(1.-joint*.67);
          vec2 d=vec2(p.x,p.y-.942);
          ${maskMarks[uniform.emblem]}
+         float rivets=stroke(abs(yy)-.12,.022)*stripe(radius,.94,.985);
+         diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.19,.21,.24),rivets);
          diffuseColor.rgb=mix(diffuseColor.rgb,uniformTrim,insignia);
        }else if(vRegion>7.5 && vRegion<8.5){
          float angle=atan(p.x,p.z+.006);float lengthwise=(p.y-.86)*7.;
@@ -683,6 +805,16 @@ function finishMaterial(kind, mark = 0, detail = 0) {
         "#include <normal_fragment_maps>",
         `#include <normal_fragment_maps>
        float clothHeight=fold(vBind,vRegion);
+       if(vRegion<1.5){
+         float cuffFalloff=smoothstep(.706,.746,vBind.y)*smoothstep(.216,.267,abs(vBind.x));
+         float crush=sin(156.*abs(vBind.x)+6.*sin(vBind.z*47.)+vBind.y*61.);
+         clothHeight+=.00062*cuffFalloff*crush;
+       }
+       vec2 stitch=vec2(vBind.x+.54*vBind.z,vBind.y+.37*vBind.z);
+       float diagonalThread=dot(stitch,vec2(1350.,1180.));
+       if(vRegion<2.5||(vRegion>3.5&&vRegion<5.5)){
+         clothHeight+=.000096*sin(diagonalThread)*(1.-smoothstep(.5,3.2,fwidth(diagonalThread)));
+       }
        vec3 sx=dFdx(-vViewPosition), sy=dFdy(-vViewPosition);
        vec3 rx=cross(sy,normal),ry=cross(normal,sx);float determinant=dot(sx,rx);
        if(abs(determinant)>.00000000001)normal=normalize(abs(determinant)*normal-sign(determinant)*(dFdx(clothHeight)*rx+dFdy(clothHeight)*ry));`,
@@ -690,7 +822,10 @@ function finishMaterial(kind, mark = 0, detail = 0) {
       .replace(
         "#include <roughnessmap_fragment>",
         `#include <roughnessmap_fragment>
-       if(vRegion>9.5&&vRegion<10.5)roughnessFactor=.47;
+       if(vRegion>9.5&&vRegion<10.5)roughnessFactor=.44;
+       if(vRegion>2.5&&vRegion<3.5)roughnessFactor=.57;
+       if(vRegion>4.5&&vRegion<5.5)roughnessFactor=.61;
+       if(vRegion>11.5&&vRegion<12.5)roughnessFactor=.32;
        if(vRegion>17.5)roughnessFactor=.39;
        if(vRegion>6.5&&vRegion<7.5)roughnessFactor=.36;
        if(vRegion>5.5&&vRegion<6.5)roughnessFactor=.76;
@@ -1116,8 +1251,8 @@ export function setGuardUniform(wrapper, index) {
   if (!rig || !uniforms[index]) return;
   for (const mesh of rig.meshes) {
     const detail = mesh.userData.detail;
-    mesh.geometry = geometry("guard", index, detail);
-    mesh.material = finishMaterial("guard", index, detail);
+    mesh.geometry = geometry("guard", index, detail,rig.podium);
+    mesh.material = finishMaterial("guard", index, detail, rig.rank);
   }
 }
 export function makeCharacterOutline(person, material) {

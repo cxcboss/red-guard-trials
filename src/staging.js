@@ -117,7 +117,16 @@ export function bridgeFrame(plan, contestant, age) {
 }
 
 // In the Android build the playable tin contains a five-pointed star with rounded tips.
-export function cookiePath() {
+export function cookiePath(pattern=0) {
+  if(pattern===1 || pattern===2) {
+    const path=Array.from({length:100},(_,i)=>{
+      const t=i*Math.PI/50;
+      const r=pattern===1 ? .73+.145*Math.cos(6*t):.84/Math.pow(Math.abs(Math.cos(t))**5+Math.abs(Math.sin(t))**5,.2);
+      const angle=t-Math.PI/2;
+      return [r*Math.cos(angle),r*Math.sin(angle)];
+    });
+    path.push(path[0]);return path;
+  }
   const corners = Array.from({ length: 10 }, (_, i) => {
     const angle = -Math.PI / 2 + (i * Math.PI) / 5;
     const radius = i % 2 ? 0.58 : 1;

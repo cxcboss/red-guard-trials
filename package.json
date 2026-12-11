@@ -6,12 +6,19 @@
   "scripts": {
     "build": "node build.mjs",
     "test": "node --test",
-    "build:wechat": "node wechat/build.mjs"
+    "build:wechat": "node wechat/build.mjs",
+    "check:web": "node scripts/check-web.mjs",
+    "check:runs": "node scripts/check-runs.mjs",
+    "check:offline": "node scripts/check-web.mjs --offline",
+    "check:tour": "node scripts/check-tour.mjs",
+    "check:audio": "node scripts/check-audio.mjs",
+    "check:night": "node scripts/check-night.mjs"
   },
   "dependencies": {
     "three": "0.170.0"
   },
   "devDependencies": {
-    "esbuild": "0.25.12"
+    "esbuild": "0.25.12",
+    "playwright-core": "1.58.2"
   }
 }

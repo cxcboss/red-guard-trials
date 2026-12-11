@@ -11,7 +11,13 @@ export class Sound {
     if (!this.ctx) {
       const Audio = window.AudioContext || window.webkitAudioContext;
       if (!Audio) return;
-      this.ctx = new Audio();
+      if (this.unavailable) return;
+      try {
+        this.ctx = new Audio();
+      } catch {
+        this.unavailable = true;
+        return;
+      }
       this.out = this.ctx.createDynamicsCompressor();
       this.out.connect(this.ctx.destination);
       this.musicBus = this.ctx.createGain();

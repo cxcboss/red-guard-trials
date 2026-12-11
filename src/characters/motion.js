@@ -193,9 +193,9 @@ function finishBlend(r) {
 
 // Each stride has a ground-contact interval and a swing interval. The support foot
 // moves backward under the pelvis while the free foot rolls heel-to-toe.
-function footStep(t, run, drive) {
+function footStep(t, run, drive, strideScale=1) {
   const stance = run ? 0.39 : 0.6,
-    stride = (run ? 0.204 : 0.153) * drive;
+    stride = (run ? 0.204*strideScale : 0.153) * drive;
   if (t < stance) {
     const s = t / stance;
     return {
@@ -220,8 +220,13 @@ function locomotion(r, time, phase, mode, speed, dt) {
   const run = mode === "run",
     walk = mode === "walk";
   r.drive = T.MathUtils.damp(r.drive ?? 0, walk || run ? speed : 0, 10, dt);
+  // Track the ground displacement, not wall time. Increase both stride and
+  // cadence during a start boost without jumping to a different gait phase.
+  const pace=run&&r.trackSpeed!==undefined ? r.trackSpeed : 0;
+  const strideScale=pace ? clamp(.68+.085*pace,.65,1.12) : 1;
+  if(pace)r.gait=((r.gait??(phase/TAU)) + dt*pace*.39/(.408*strideScale*r.model.scale.x))%1;
   const f = r.drive,
-    t = (time / (run ? 0.633333 / 0.9 : 1.03333) + phase / TAU) % 1;
+    t = pace?r.gait:(time / (run ? 0.633333 / 0.9 : 1.03333) + phase / TAU) % 1;
   const sway = Math.sin(TAU * t),
     breath = Math.sin((TAU * time) / 2 + phase);
   const stop =
@@ -253,7 +258,7 @@ function locomotion(r, time, phase, mode, speed, dt) {
     -sway * 0.025 * f,
   );
   for (const s of [1, -1]) {
-    const ft = footStep((t + (s < 0 ? 0.5 : 0)) % 1, run, f);
+    const ft = footStep((t + (s < 0 ? 0.5 : 0)) % 1, run, f, strideScale);
     bootTarget(
       r,
       s,
@@ -263,16 +268,20 @@ function locomotion(r, time, phase, mode, speed, dt) {
       ft.pitch,
     );
     if (!r.prop) {
+      const swing=-ft.z/(run?.204*strideScale:.153);
       armTarget(
-        r,
-        s,
-        s * (0.143 + 0.01 * f),
-        0.474 + (run ? 0.09 : 0.027) * f - s * sway * (run ? 0.09 : 0.034) * f,
-        0.02 + s * 0.012 + -s * sway * (run ? 0.152 : 0.101) * f + 0.043 * stop,
-        s * (0.169 + 0.054 * f),
-        0.559 - 0.028 * sway * s * f,
-        -0.12,
+        r,s,s * (0.143 + 0.012*f),
+        .474+(run?.116:.025)*f+swing*(run?.089:.035),
+        .024+s*.009+(run?.052:0)*f+swing*(run?.132:.105)+.043*stop,
+        s*(.17+.037*f),.531+.012*swing,-.15+.071*swing,
       );
+      if(run){
+        // Let the hand follow the forearm; avoid folding the wrist down
+        // when the elbow is at the back of its swing.
+        const hand=s>0?8:15;
+        target.subVectors(r.worldPos[hand],r.worldPos[hand-1]).normalize();
+        palm(r,s,target.x,target.y-.13,target.z+.04,s,.06,.08);
+      }
     }
   }
 }
@@ -451,10 +460,22 @@ function pull(r, time, phase) {
   clavicles(r, 0.045, 0.2 - 0.055 * draw);
   bootTarget(r, 1, 0.078, 0.084, 0.082, 0.04);
   bootTarget(r, -1, -0.08, 0.081, -0.12, -0.06);
+  if(r.ropeOffset!==undefined){
+    // Align the gripping palm, compensating for the wrist-to-palm offset.
+    const y=r.ropeY??.57;
+    for(const side of [-1,1]){
+      const lead=side===1;
+      armTarget(r,side,r.ropeOffset+side*.025,y+.003,
+        lead?.169-.056*draw:.079-.043*draw,
+        lead?.24:-.17,.455,lead?-.013:-.047);
+      palm(r,side,-side*.68,-.08,.73,side*.04,.98,.22);
+    }
+    return;
+  }
   armTarget(
     r,
     1,
-    0.023,
+    r.ropeOffset ?? 0.023,
     0.57 + 0.012 * bend,
     0.166 - 0.062 * draw,
     0.19,
@@ -464,7 +485,7 @@ function pull(r, time, phase) {
   armTarget(
     r,
     -1,
-    -0.024,
+    r.ropeOffset ?? -0.024,
     0.573 + 0.008 * bend,
     0.077 - 0.039 * draw,
     -0.2,
@@ -918,4 +939,22 @@ export function runner(parent, i = 0, number = 113, options = {}) {
   };
   updateRunnerPose(p, { mode: "idle", phase: i * 1.89 });
   return p;
+}
+
+// Relaxed referee stance used on the web podium and in the fitting room.
+export function podiumPose(wrapper,time){
+ const r=wrapper.userData.guardRig;
+ r.prop.visible=false;
+ const breath=Math.sin(time*2.1);
+ spine(r,{hipY:.485+.0016*breath,hipX:-.009,hipZ:-.008,twist:.12,turn:-.04,lean:.012,nod:.035+.02*breath,look:.12+.055*Math.sin(time*.89)});
+ clavicles(r,.025,.075+.015*breath);
+ bootTarget(r,1,.099,.079,.03,-.006);
+ bootTarget(r,-1,-.095,.079,-.052,.008);
+ for(const s of [-1,1]){
+   // Hands at rest. The forearm drops alongside the pelvis, with a small
+   // forward angle at the elbow and enough room for the padded cuff.
+   const sway=.0025*Math.sin(time*1.67+s);
+   armTarget(r,s,s*.165-.006,.455+s*.005+.001*breath,.034-s*.036+sway,s*.19,.568,-.136);
+   palm(r,s,-s*.10,-.98,.13+sway,s*.95,-.07,.15);
+ }
 }
